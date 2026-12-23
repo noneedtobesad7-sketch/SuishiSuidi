@@ -1,0 +1,37 @@
+name: Suishisuidi
+options:
+  bundleIdPrefix: com.noneedtobesad7
+  deploymentTarget:
+    iOS: "27.0"
+  developmentLanguage: zh-Hans
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+targets:
+  Suishisuidi:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_NAME: Suishisuidi
+        PRODUCT_BUNDLE_IDENTIFIER: com.noneedtobesad7.suishisuidi
+        INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  Suishisuidi:
+    build:
+      targets:
+        Suishisuidi: all
+    run:
+      config: Debug
+    archive:
+      config: Release
