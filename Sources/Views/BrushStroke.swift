@@ -7,42 +7,16 @@ enum BrushStroke {
         lineWidth: CGFloat,
         color: Color,
         in context: inout GraphicsContext,
-        size: CGSize,
-        paintStyle: Bool
+        size: CGSize
     ) {
-        let width = max(2.4, lineWidth * size.width)
-        for stroke in strokes where stroke.count >= 2 {
-            if paintStyle {
-                drawPaintStroke(
-                    stroke,
-                    baseWidth: width,
-                    color: color,
-                    in: &context,
-                    size: size
-                )
-            } else {
-                var path = Path()
-                path.move(to: denormalize(stroke[0], size: size))
-                for point in stroke.dropFirst() {
-                    path.addLine(to: denormalize(point, size: size))
-                }
-                context.stroke(
-                    path,
-                    with: .color(color.opacity(0.28)),
-                    style: StrokeStyle(
-                        lineWidth: width * 1.55,
-                        lineCap: .round,
-                        lineJoin: .round
-                    )
-                )
-                context.stroke(
-                    path,
+        let width = max(1.6, lineWidth * size.width)
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: .black.opacity(0.38), radius: 1.1, x: 0, y: 0.6))
+            for stroke in strokes where stroke.count >= 2 {
+                layer.stroke(
+                    smoothPath(stroke, size: size),
                     with: .color(color),
-                    style: StrokeStyle(
-                        lineWidth: width,
-                        lineCap: .round,
-                        lineJoin: .round
-                    )
+                    style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
                 )
             }
         }
@@ -53,107 +27,83 @@ enum BrushStroke {
         lineWidth: CGFloat,
         color: UIColor,
         context: CGContext,
-        size: CGSize,
-        paintStyle: Bool
+        size: CGSize
     ) {
-        let width = max(2.4, lineWidth * size.width)
+        let width = max(1.6, lineWidth * size.width)
+        context.saveGState()
+        context.setShadow(
+            offset: CGSize(width: 0, height: 0.6),
+            blur: 1.4,
+            color: UIColor.black.withAlphaComponent(0.38).cgColor
+        )
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(width)
         context.setLineCap(.round)
         context.setLineJoin(.round)
 
         for stroke in strokes where stroke.count >= 2 {
-            if paintStyle {
-                drawPaintStrokeUIKit(
-                    stroke,
-                    baseWidth: width,
-                    color: color,
-                    context: context,
-                    size: size
-                )
-            } else {
-                context.setStrokeColor(color.withAlphaComponent(0.28).cgColor)
-                context.setLineWidth(width * 1.55)
-                strokePath(stroke, context: context, size: size)
-                context.setStrokeColor(color.cgColor)
-                context.setLineWidth(width)
-                strokePath(stroke, context: context, size: size)
-            }
-        }
-    }
-
-    private static func drawPaintStroke(
-        _ stroke: [CGPoint],
-        baseWidth: CGFloat,
-        color: Color,
-        in context: inout GraphicsContext,
-        size: CGSize
-    ) {
-        for index in 1..<stroke.count {
-            let start = denormalize(stroke[index - 1], size: size)
-            let end = denormalize(stroke[index], size: size)
-            let segment = hypot(end.x - start.x, end.y - start.y)
-            let pressure = max(0.72, min(1.18, 1.12 - segment / 48))
-            var path = Path()
-            path.move(to: start)
-            path.addLine(to: end)
-            context.stroke(
-                path,
-                with: .color(color.opacity(0.22)),
-                style: StrokeStyle(
-                    lineWidth: baseWidth * pressure * 1.7,
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            context.stroke(
-                path,
-                with: .color(color.opacity(0.94)),
-                style: StrokeStyle(
-                    lineWidth: baseWidth * pressure,
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-        }
-    }
-
-    private static func drawPaintStrokeUIKit(
-        _ stroke: [CGPoint],
-        baseWidth: CGFloat,
-        color: UIColor,
-        context: CGContext,
-        size: CGSize
-    ) {
-        for index in 1..<stroke.count {
-            let start = denormalize(stroke[index - 1], size: size)
-            let end = denormalize(stroke[index], size: size)
-            let segment = hypot(end.x - start.x, end.y - start.y)
-            let pressure = max(0.72, min(1.18, 1.12 - segment / 48))
-            context.setStrokeColor(color.withAlphaComponent(0.22).cgColor)
-            context.setLineWidth(baseWidth * pressure * 1.7)
-            context.beginPath()
-            context.move(to: start)
-            context.addLine(to: end)
-            context.strokePath()
-            context.setStrokeColor(color.withAlphaComponent(0.94).cgColor)
-            context.setLineWidth(baseWidth * pressure)
-            context.beginPath()
-            context.move(to: start)
-            context.addLine(to: end)
+            context.addPath(smoothCGPath(stroke, size: size))
             context.strokePath()
         }
+        context.restoreGState()
     }
 
-    private static func strokePath(
-        _ stroke: [CGPoint],
-        context: CGContext,
-        size: CGSize
-    ) {
-        context.beginPath()
-        context.move(to: denormalize(stroke[0], size: size))
-        for point in stroke.dropFirst() {
-            context.addLine(to: denormalize(point, size: size))
+    static func smoothPath(_ stroke: [CGPoint], size: CGSize) -> Path {
+        var path = Path()
+        let points = stroke.map { denormalize($0, size: size) }
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 1 else { return path }
+        if points.count == 2 {
+            path.addLine(to: points[1])
+            return path
         }
-        context.strokePath()
+
+        for index in 0..<(points.count - 1) {
+            let p0 = points[max(index - 1, 0)]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = points[min(index + 2, points.count - 1)]
+            let control1 = CGPoint(
+                x: p1.x + (p2.x - p0.x) / 6,
+                y: p1.y + (p2.y - p0.y) / 6
+            )
+            let control2 = CGPoint(
+                x: p2.x - (p3.x - p1.x) / 6,
+                y: p2.y - (p3.y - p1.y) / 6
+            )
+            path.addCurve(to: p2, control1: control1, control2: control2)
+        }
+        return path
+    }
+
+    private static func smoothCGPath(_ stroke: [CGPoint], size: CGSize) -> CGPath {
+        let path = CGMutablePath()
+        let points = stroke.map { denormalize($0, size: size) }
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 1 else { return path }
+        if points.count == 2 {
+            path.addLine(to: points[1])
+            return path
+        }
+
+        for index in 0..<(points.count - 1) {
+            let p0 = points[max(index - 1, 0)]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = points[min(index + 2, points.count - 1)]
+            let control1 = CGPoint(
+                x: p1.x + (p2.x - p0.x) / 6,
+                y: p1.y + (p2.y - p0.y) / 6
+            )
+            let control2 = CGPoint(
+                x: p2.x - (p3.x - p1.x) / 6,
+                y: p2.y - (p3.y - p1.y) / 6
+            )
+            path.addCurve(to: p2, control1: control1, control2: control2)
+        }
+        return path
     }
 
     private static func denormalize(_ point: CGPoint, size: CGSize) -> CGPoint {

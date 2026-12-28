@@ -18,11 +18,12 @@ struct FormatEditorView: View {
 
                 Section {
                     Toggle("显示经纬度", isOn: $editor.showCoordinates)
+                    Toggle("构图网格", isOn: $editor.showGrid)
                 } footer: {
                     Text("经纬度只显示在画面水印上，保存时仍会去掉照片 EXIF。")
                 }
             }
-            .navigationTitle("格式")
+            .navigationTitle("格式与网格")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

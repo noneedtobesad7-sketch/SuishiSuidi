@@ -9,6 +9,10 @@ final class EditorState: ObservableObject {
     @Published var undoStack: [[Annotation]] = []
     @Published var redoStack: [[Annotation]] = []
     @Published var activeTool: AnnotationTool = .idle
+    @Published var selectedAnnotationID: UUID?
+    @Published var annotationColor: AnnotationColor = .white
+    @Published var strokeWidth: StrokeWidthOption = .medium
+    @Published var showGrid = false
     @Published var timeOverride: Date?
     @Published var locationOverride: String?
     @Published var coordinateOverride: GeoCoordinate?
@@ -26,6 +30,10 @@ final class EditorState: ObservableObject {
         timeOverride != nil || locationOverride != nil || coordinateOverride != nil
     }
 
+    var selectedAnnotation: Annotation? {
+        annotations.first { $0.id == selectedAnnotationID }
+    }
+
     func enterReview(
         image: UIImage,
         capturedAt: Date,
@@ -41,6 +49,7 @@ final class EditorState: ObservableObject {
         undoStack = []
         redoStack = []
         activeTool = .idle
+        selectedAnnotationID = nil
         isSaving = false
         saveError = nil
         mode = .review
@@ -50,6 +59,7 @@ final class EditorState: ObservableObject {
         pushUndo()
         annotations.append(annotation)
         redoStack.removeAll()
+        selectedAnnotationID = annotation.id
     }
 
     func replaceLastAnnotation(with annotation: Annotation) {
@@ -60,18 +70,60 @@ final class EditorState: ObservableObject {
         pushUndo()
         annotations[annotations.count - 1] = annotation
         redoStack.removeAll()
+        selectedAnnotationID = annotation.id
+    }
+
+    func beginInteractiveEdit() {
+        pushUndo()
+        redoStack.removeAll()
+    }
+
+    func replaceAnnotationInPlace(_ annotation: Annotation) {
+        guard let index = annotations.firstIndex(where: { $0.id == annotation.id }) else { return }
+        annotations[index] = annotation
+    }
+
+    func updateAnnotation(_ annotation: Annotation) {
+        guard let index = annotations.firstIndex(where: { $0.id == annotation.id }) else { return }
+        pushUndo()
+        annotations[index] = annotation
+        redoStack.removeAll()
+        selectedAnnotationID = annotation.id
+    }
+
+    func deleteAnnotation(id: UUID) {
+        guard annotations.contains(where: { $0.id == id }) else { return }
+        pushUndo()
+        annotations.removeAll { $0.id == id }
+        redoStack.removeAll()
+        if selectedAnnotationID == id {
+            selectedAnnotationID = nil
+        }
+    }
+
+    func recolorSelected(to color: AnnotationColor) {
+        annotationColor = color
+        guard var selected = selectedAnnotation else { return }
+        selected.recolor(color)
+        updateAnnotation(selected)
     }
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(annotations)
         annotations = previous
+        if let selectedAnnotationID, !annotations.contains(where: { $0.id == selectedAnnotationID }) {
+            self.selectedAnnotationID = nil
+        }
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(annotations)
         annotations = next
+        if let selectedAnnotationID, !annotations.contains(where: { $0.id == selectedAnnotationID }) {
+            self.selectedAnnotationID = nil
+        }
     }
 
     func finishAfterSave() {
@@ -114,6 +166,7 @@ final class EditorState: ObservableObject {
         undoStack = []
         redoStack = []
         activeTool = .idle
+        selectedAnnotationID = nil
         isSaving = false
         saveError = nil
     }

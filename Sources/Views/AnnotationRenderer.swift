@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AnnotationRenderer: View {
     let annotations: [Annotation]
+    var selectedID: UUID?
 
     var body: some View {
         GeometryReader { geometry in
@@ -13,46 +14,58 @@ struct AnnotationRenderer: View {
                             BrushStroke.draw(
                                 strokes: shape.strokes,
                                 lineWidth: shape.lineWidth,
-                                color: .white,
+                                color: shape.color.color,
                                 in: &context,
-                                size: size,
-                                paintStyle: false
+                                size: size
                             )
                         case .ink(let ink):
                             BrushStroke.draw(
                                 strokes: ink.strokes,
                                 lineWidth: ink.lineWidth,
-                                color: .white,
+                                color: ink.color.color,
                                 in: &context,
-                                size: size,
-                                paintStyle: true
+                                size: size
                             )
                         case .text:
                             break
                         }
                     }
                 }
-                .shadow(color: .black.opacity(0.5), radius: 1.4, x: 0, y: 1)
 
                 ForEach(annotations) { annotation in
                     if case .text(let textBox) = annotation.body {
-                        let rect = CGRect(
-                            x: textBox.rect.minX * geometry.size.width,
-                            y: textBox.rect.minY * geometry.size.height,
-                            width: textBox.rect.width * geometry.size.width,
-                            height: textBox.rect.height * geometry.size.height
-                        )
+                        let rect = displayRect(textBox.rect, in: geometry.size)
                         Text(textBox.text)
                             .font(.system(size: textBox.fontSize * geometry.size.width))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(textBox.color.color)
                             .multilineTextAlignment(.center)
                             .frame(width: rect.width, height: rect.height)
                             .position(x: rect.midX, y: rect.midY)
-                            .shadow(color: .black.opacity(0.6), radius: 1.5, x: 0, y: 1)
+                            .shadow(color: .black.opacity(0.45), radius: 1.2, x: 0, y: 1)
                     }
+                }
+
+                if let selected = annotations.first(where: { $0.id == selectedID }) {
+                    let box = displayRect(selected.boundingBox, in: geometry.size)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(
+                            Color.white.opacity(0.92),
+                            style: StrokeStyle(lineWidth: 1.4, dash: [5, 4])
+                        )
+                        .frame(width: max(box.width, 18), height: max(box.height, 18))
+                        .position(x: box.midX, y: box.midY)
                 }
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private func displayRect(_ rect: CGRect, in size: CGSize) -> CGRect {
+        CGRect(
+            x: rect.minX * size.width,
+            y: rect.minY * size.height,
+            width: rect.width * size.width,
+            height: rect.height * size.height
+        )
     }
 }

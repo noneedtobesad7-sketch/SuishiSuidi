@@ -6,10 +6,14 @@ struct LocationPickerView: View {
     @Binding var locationText: String
     @Binding var coordinate: GeoCoordinate?
     var fallbackCoordinate: GeoCoordinate?
+    var liveCoordinate: GeoCoordinate?
+    var isReducedAccuracy: Bool = false
+    var onResolvedPlace: (() -> Void)?
 
     @State private var query = ""
     @State private var results: [PlaceSearchResult] = []
     @State private var isSearching = false
+    @State private var isResolvingPlace = false
     @State private var searchMessage: String?
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var selectedCoordinate: GeoCoordinate?
@@ -28,15 +32,29 @@ struct LocationPickerView: View {
                     Task { await search() }
                 }
                 .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+
+                Button("当前位置") {
+                    Task { await useCurrentLocation() }
+                }
+                .disabled(liveCoordinate == nil && fallbackCoordinate == nil)
             }
 
             if isSearching {
                 ProgressView("正在搜索…")
                     .font(.footnote)
             }
+            if isResolvingPlace {
+                ProgressView("正在补全详细地址…")
+                    .font(.footnote)
+            }
             if let searchMessage {
                 Text(searchMessage)
                     .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if isReducedAccuracy {
+                Text("系统精确位置已关闭，定位可能会偏差较大。")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
@@ -45,7 +63,7 @@ struct LocationPickerView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(results) { result in
                             Button {
-                                apply(result)
+                                Task { await apply(result) }
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(result.name)
@@ -68,38 +86,36 @@ struct LocationPickerView: View {
 
             MapReader { proxy in
                 Map(position: $cameraPosition) {
+                    UserAnnotation()
                     if let selectedCoordinate {
                         Marker(
                             locationText.isEmpty ? "所选地点" : locationText,
-                            coordinate: selectedCoordinate.clCoordinate
+                            coordinate: ChinaCoordinateConverter.mapKitCoordinate(
+                                fromStorage: selectedCoordinate
+                            )
                         )
                     }
                 }
                 .mapStyle(.standard)
                 .onTapGesture { position in
                     if let tapped = proxy.convert(position, from: .local) {
-                        Task { await pick(coordinate: GeoCoordinate(tapped), suggestedName: nil) }
+                        let storage = ChinaCoordinateConverter.storageCoordinate(fromMapKit: tapped)
+                        Task { await pick(coordinate: storage) }
                     }
                 }
             }
             .frame(minHeight: 220)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            Text("可搜索或点地图选点；选中后仍可改下面的地点文字。")
+            Text("可搜索或点地图选点；选中后会保留具体地点，并自动补全省市区街道等前缀。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .onAppear {
-            let start = coordinate ?? fallbackCoordinate
-            selectedCoordinate = start
-            if let start {
-                cameraPosition = .region(
-                    MKCoordinateRegion(
-                        center: start.clCoordinate,
-                        span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
-                    )
-                )
-            }
+            syncSelection(coordinate ?? fallbackCoordinate, recenter: true)
+        }
+        .onChange(of: coordinate) { _, newValue in
+            syncSelection(newValue, recenter: true)
         }
     }
 
@@ -114,7 +130,7 @@ struct LocationPickerView: View {
         request.naturalLanguageQuery = trimmed
         if let selectedCoordinate {
             request.region = MKCoordinateRegion(
-                center: selectedCoordinate.clCoordinate,
+                center: ChinaCoordinateConverter.mapKitCoordinate(fromStorage: selectedCoordinate),
                 span: MKCoordinateSpan(latitudeDelta: 0.4, longitudeDelta: 0.4)
             )
         }
@@ -123,18 +139,14 @@ struct LocationPickerView: View {
             let response = try await MKLocalSearch(request: request).start()
             results = response.mapItems.compactMap { item in
                 guard let name = item.name, !name.isEmpty else { return nil }
-                let subtitle = [
-                    item.placemark.locality,
-                    item.placemark.administrativeArea,
-                    item.placemark.country
-                ]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
+                let subtitle = LocationService.displayName(for: item.placemark, specificName: name)
                 return PlaceSearchResult(
                     name: name,
-                    subtitle: subtitle,
-                    coordinate: GeoCoordinate(item.placemark.coordinate)
+                    subtitle: subtitle == name ? "" : subtitle,
+                    coordinate: ChinaCoordinateConverter.storageCoordinate(
+                        fromMapKit: item.placemark.coordinate
+                    ),
+                    mapItem: item
                 )
             }
             if results.isEmpty {
@@ -145,41 +157,46 @@ struct LocationPickerView: View {
         }
     }
 
-    private func apply(_ result: PlaceSearchResult) {
-        locationText = result.name
+    private func apply(_ result: PlaceSearchResult) async {
+        isResolvingPlace = true
+        defer { isResolvingPlace = false }
+
         coordinate = result.coordinate
         selectedCoordinate = result.coordinate
-        cameraPosition = .region(
-            MKCoordinateRegion(
-                center: result.coordinate.clCoordinate,
-                span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
-            )
-        )
+        cameraPosition = region(for: result.coordinate)
+        onResolvedPlace?()
+        locationText = await LocationService.displayName(for: result.mapItem)
     }
 
-    private func pick(coordinate tapped: GeoCoordinate, suggestedName: String?) async {
+    private func pick(coordinate tapped: GeoCoordinate) async {
+        isResolvingPlace = true
+        defer { isResolvingPlace = false }
+
         selectedCoordinate = tapped
         coordinate = tapped
-        cameraPosition = .region(
+        cameraPosition = region(for: tapped)
+        onResolvedPlace?()
+        locationText = await LocationService.displayName(forCoordinate: tapped)
+    }
+
+    private func useCurrentLocation() async {
+        guard let current = liveCoordinate ?? fallbackCoordinate else { return }
+        await pick(coordinate: current)
+    }
+
+    private func syncSelection(_ value: GeoCoordinate?, recenter: Bool) {
+        selectedCoordinate = value
+        guard recenter, let value else { return }
+        cameraPosition = region(for: value)
+    }
+
+    private func region(for coordinate: GeoCoordinate) -> MapCameraPosition {
+        .region(
             MKCoordinateRegion(
-                center: tapped.clCoordinate,
+                center: ChinaCoordinateConverter.mapKitCoordinate(fromStorage: coordinate),
                 span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
             )
         )
-
-        if let suggestedName, !suggestedName.isEmpty {
-            locationText = suggestedName
-            return
-        }
-
-        let geocoder = CLGeocoder()
-        let location = CLLocation(latitude: tapped.latitude, longitude: tapped.longitude)
-        let placemarks = try? await geocoder.reverseGeocodeLocation(location)
-        if let placemark = placemarks?.first {
-            locationText = LocationService.displayName(for: placemark)
-        } else if locationText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            locationText = WatermarkFormatter.coordinateString(tapped)
-        }
     }
 }
 
@@ -188,4 +205,5 @@ private struct PlaceSearchResult: Identifiable {
     let name: String
     let subtitle: String
     let coordinate: GeoCoordinate
+    let mapItem: MKMapItem
 }

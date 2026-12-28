@@ -12,16 +12,22 @@ struct ReviewScreen: View {
     let onCancel: () -> Void
 
     @State private var pendingTextRect: CGRect?
+    @State private var editingTextID: UUID?
     @State private var showShapeHelp = false
+    @State private var customColor: Color = .white
 
     var body: some View {
         ZStack {
-            Color(red: 0.16, green: 0.12, blue: 0.09).ignoresSafeArea()
+            Color.black.ignoresSafeArea()
 
             if let image = editor.capturedImage {
                 VStack(spacing: 10) {
                     topBar
                     imageArea(image)
+                    colorBar
+                    if case .text = editor.selectedAnnotation?.body {
+                        textSizeBar
+                    }
                     toolBar
                     hintBar
                 }
@@ -35,12 +41,15 @@ struct ReviewScreen: View {
 
             if let rect = pendingTextRect {
                 HandwritingOverlay(
+                    initialText: editingInitialText,
                     onApply: { text in
                         applyText(text, to: rect)
                         pendingTextRect = nil
+                        editingTextID = nil
                     },
                     onCancel: {
                         pendingTextRect = nil
+                        editingTextID = nil
                     }
                 )
             }
@@ -69,7 +78,7 @@ struct ReviewScreen: View {
                 .foregroundStyle(.white)
 
             Button(action: onEditWatermark) {
-                Label("水印", systemImage: "paintbrush.pointed")
+                Label("水印", systemImage: "text.badge.plus")
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -90,6 +99,46 @@ struct ReviewScreen: View {
                 .resizable()
                 .scaledToFit()
 
+            AnnotationRenderer(
+                annotations: editor.annotations,
+                selectedID: editor.selectedAnnotationID
+            )
+
+            AnnotationInputView(
+                tool: editor.activeTool,
+                annotations: editor.annotations,
+                selectedID: editor.selectedAnnotationID,
+                strokeColor: editor.annotationColor,
+                lineWidth: editor.strokeWidth.normalizedWidth,
+                onShapeGroup: { strokes in
+                    handleShapeGroup(strokes)
+                },
+                onTextRect: { rect in
+                    pendingTextRect = rect
+                    editingTextID = nil
+                },
+                onSelect: { id in
+                    editor.selectedAnnotationID = id
+                    if let id, let annotation = editor.annotations.first(where: { $0.id == id }) {
+                        editor.annotationColor = annotation.color
+                    }
+                },
+                onBeginMove: {
+                    editor.beginInteractiveEdit()
+                },
+                onMove: { id, delta in
+                    guard var annotation = editor.annotations.first(where: { $0.id == id }) else { return }
+                    annotation.translate(by: delta)
+                    editor.replaceAnnotationInPlace(annotation)
+                },
+                onDelete: { id in
+                    editor.deleteAnnotation(id: id)
+                },
+                onEditText: { id in
+                    beginEditingText(id)
+                }
+            )
+
             WatermarkOverlay(
                 timeText: WatermarkFormatter.timeString(
                     editor.timeOverride ?? editor.capturedAt,
@@ -104,18 +153,6 @@ struct ReviewScreen: View {
                 onTapTime: onEditTime,
                 onTapLocation: onEditLocation
             )
-
-            AnnotationRenderer(annotations: editor.annotations)
-
-            AnnotationInputView(
-                tool: editor.activeTool,
-                onShapeGroup: { strokes in
-                    handleShapeGroup(strokes)
-                },
-                onTextRect: { rect in
-                    pendingTextRect = rect
-                }
-            )
         }
         .aspectRatio(image.size.width / image.size.height, contentMode: .fit)
         .frame(maxWidth: .infinity)
@@ -123,10 +160,94 @@ struct ReviewScreen: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
+    private var colorBar: some View {
+        HStack(spacing: 8) {
+            ForEach(AnnotationColor.palette, id: \.self) { color in
+                Button {
+                    editor.recolorSelected(to: color)
+                    customColor = color.color
+                } label: {
+                    Circle()
+                        .fill(color.color)
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    editor.annotationColor == color ? Color.white : Color.white.opacity(0.25),
+                                    lineWidth: editor.annotationColor == color ? 2.4 : 1
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            ColorPicker("", selection: $customColor, supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 28, height: 28)
+                .onChange(of: customColor) { _, newValue in
+                    editor.recolorSelected(to: AnnotationColor(newValue))
+                }
+
+            Spacer()
+
+            ForEach(StrokeWidthOption.allCases) { option in
+                Button(option.title) {
+                    editor.strokeWidth = option
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    editor.strokeWidth == option ? Color.white : Color.white.opacity(0.12),
+                    in: Capsule()
+                )
+                .foregroundStyle(editor.strokeWidth == option ? Color.black : Color.white)
+            }
+        }
+    }
+
+    private var textSizeBar: some View {
+        HStack {
+            Text("字号")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.75))
+            Slider(
+                value: Binding(
+                    get: {
+                        if case .text(let text) = editor.selectedAnnotation?.body {
+                            return Double(text.fontSize)
+                        }
+                        return 0.04
+                    },
+                    set: { newValue in
+                        guard var selected = editor.selectedAnnotation else { return }
+                        selected.scaleText(to: CGFloat(newValue))
+                        editor.replaceAnnotationInPlace(selected)
+                    }
+                ),
+                in: 0.018...0.12
+            )
+            .tint(.white)
+        }
+    }
+
     private var toolBar: some View {
         HStack(spacing: 10) {
-            toolButton("标记", systemImage: "paintbrush.pointed", tool: .marker)
-            toolButton("文字", systemImage: "textbox", tool: .text)
+            toolButton("标记", systemImage: "pencil.tip", tool: .marker)
+            Button {
+                createOrEditTextBox()
+            } label: {
+                Label("文字/手写", systemImage: "textbox")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        editor.activeTool == .text ? Color.white : Color.white.opacity(0.12),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(editor.activeTool == .text ? Color.black : Color.white)
+            }
+            .buttonStyle(.plain)
 
             Spacer()
 
@@ -182,16 +303,25 @@ struct ReviewScreen: View {
     private var hintText: String {
         switch editor.activeTool {
         case .marker:
-            return "用画笔描符号；箭头可一笔、两笔或三笔，停顿稍长也会继续组合识别"
+            return "用细笔描符号；箭头可一笔、两笔或三笔。选好颜色和粗细后再画"
         case .text:
-            return "在照片上画一个框，然后在透明画布上用画笔手写"
+            return "在照片上拖出文字框，或再点「文字/手写」直接新建。写完后可拖动、改颜色"
         case .idle:
-            return "点时间或地点可直接改水印；选择「标记」或「文字」后在照片上操作"
+            return "点选标记或文字框后可拖动、改颜色或删除；点时间或地点可改水印"
         }
     }
 
     private var displayedLocation: String {
         editor.displayedLocation(fallback: editor.capturedLocation)
+    }
+
+    private var editingInitialText: String {
+        guard let editingTextID,
+              let annotation = editor.annotations.first(where: { $0.id == editingTextID }),
+              case .text(let text) = annotation.body else {
+            return ""
+        }
+        return text.text
     }
 
     private func toolButton(
@@ -202,6 +332,9 @@ struct ReviewScreen: View {
         let selected = editor.activeTool == tool
         return Button {
             editor.activeTool = selected ? .idle : tool
+            if editor.activeTool != .idle {
+                editor.selectedAnnotationID = nil
+            }
         } label: {
             Label(title, systemImage: systemImage)
                 .font(.subheadline.weight(.medium))
@@ -217,9 +350,35 @@ struct ReviewScreen: View {
         .accessibilityLabel(title)
     }
 
+    private func createOrEditTextBox() {
+        if let selected = editor.selectedAnnotation, case .text = selected.body {
+            beginEditingText(selected.id)
+            return
+        }
+        if editor.activeTool == .text {
+            let rect = CGRect(x: 0.16, y: 0.38, width: 0.68, height: 0.18)
+            pendingTextRect = rect
+            editingTextID = nil
+            return
+        }
+        editor.activeTool = .text
+        editor.selectedAnnotationID = nil
+    }
+
+    private func beginEditingText(_ id: UUID) {
+        guard let annotation = editor.annotations.first(where: { $0.id == id }),
+              case .text(let text) = annotation.body else { return }
+        editingTextID = id
+        pendingTextRect = text.rect
+        editor.selectedAnnotationID = id
+    }
+
     private func handleShapeGroup(_ strokes: [[CGPoint]]) {
+        let lineWidth = editor.strokeWidth.normalizedWidth
+        let color = editor.annotationColor
+
         if let result = ShapeRecognizer.recognize(strokes) {
-            addRecognized(result)
+            addRecognized(result, lineWidth: lineWidth, color: color)
             return
         }
 
@@ -227,11 +386,13 @@ struct ReviewScreen: View {
            let merged = ShapeRecognizer.recognizeMerging(previous: last, newStrokes: strokes) {
             editor.replaceLastAnnotation(
                 with: Annotation(
+                    id: last.id,
                     body: .shape(
                         ShapeAnnotation(
                             kind: merged.kind,
                             strokes: merged.strokes,
-                            lineWidth: LayoutMetrics.annotationLineWidth
+                            lineWidth: lineWidth,
+                            color: color
                         )
                     )
                 )
@@ -245,21 +406,27 @@ struct ReviewScreen: View {
                 body: .ink(
                     InkAnnotation(
                         strokes: strokes,
-                        lineWidth: LayoutMetrics.annotationLineWidth
+                        lineWidth: lineWidth,
+                        color: color
                     )
                 )
             )
         )
     }
 
-    private func addRecognized(_ result: ShapeRecognitionResult) {
+    private func addRecognized(
+        _ result: ShapeRecognitionResult,
+        lineWidth: CGFloat,
+        color: AnnotationColor
+    ) {
         editor.addAnnotation(
             Annotation(
                 body: .shape(
                     ShapeAnnotation(
                         kind: result.kind,
                         strokes: result.strokes,
-                        lineWidth: LayoutMetrics.annotationLineWidth
+                        lineWidth: lineWidth,
+                        color: color
                     )
                 )
             )
@@ -279,17 +446,27 @@ struct ReviewScreen: View {
             imageWidth: image.size.width
         )
         let normalizedFontSize = pixelFontSize / image.size.width
-        editor.addAnnotation(
-            Annotation(
-                body: .text(
-                    TextBoxAnnotation(
-                        rect: rect,
-                        text: text,
-                        fontSize: normalizedFontSize
+
+        if let editingTextID,
+           var annotation = editor.annotations.first(where: { $0.id == editingTextID }) {
+            annotation.updateText(text, fontSize: normalizedFontSize)
+            annotation.recolor(editor.annotationColor)
+            editor.updateAnnotation(annotation)
+        } else {
+            editor.addAnnotation(
+                Annotation(
+                    body: .text(
+                        TextBoxAnnotation(
+                            rect: rect,
+                            text: text,
+                            fontSize: normalizedFontSize,
+                            color: editor.annotationColor
+                        )
                     )
                 )
             )
-        )
+        }
+        editor.activeTool = .idle
     }
 
     private var shapeHelpSheet: some View {

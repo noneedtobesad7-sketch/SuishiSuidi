@@ -3,6 +3,7 @@ import PencilKit
 import UIKit
 
 struct HandwritingOverlay: View {
+    var initialText: String = ""
     let onApply: (String) -> Void
     let onCancel: () -> Void
 
@@ -44,19 +45,10 @@ struct HandwritingOverlay: View {
                             let live = strokes + (activeStroke.isEmpty ? [] : [activeStroke])
                             BrushStroke.draw(
                                 strokes: live,
-                                lineWidth: 0.020,
-                                color: Color.black.opacity(0.72),
-                                in: &context,
-                                size: size,
-                                paintStyle: true
-                            )
-                            BrushStroke.draw(
-                                strokes: live,
-                                lineWidth: 0.014,
+                                lineWidth: LayoutMetrics.normalizedLineWidth(points: 5),
                                 color: .white,
                                 in: &context,
-                                size: size,
-                                paintStyle: true
+                                size: size
                             )
                         }
                         .allowsHitTesting(false)
@@ -74,7 +66,7 @@ struct HandwritingOverlay: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                TextField("手写识别结果", text: $session.recognizedText, axis: .vertical)
+                TextField("手写识别结果，也可直接键盘输入", text: $session.recognizedText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...3)
 
@@ -125,6 +117,11 @@ struct HandwritingOverlay: View {
                 in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
             .padding(12)
+        }
+        .onAppear {
+            if session.recognizedText.isEmpty {
+                session.recognizedText = initialText
+            }
         }
     }
 
@@ -179,7 +176,7 @@ struct HandwritingOverlay: View {
                 PKStrokePoint(
                     location: CGPoint(x: point.x * size.width, y: point.y * size.height),
                     timeOffset: TimeInterval(index) * 0.012,
-                    size: CGSize(width: 6, height: 6),
+                    size: CGSize(width: 5, height: 5),
                     opacity: 1,
                     force: 1,
                     azimuth: 0,

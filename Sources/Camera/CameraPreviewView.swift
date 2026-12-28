@@ -35,7 +35,7 @@ struct CameraPreviewView: UIViewRepresentable {
     }
 
     private func configure(_ layer: AVCaptureVideoPreviewLayer) {
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = .resizeAspectFill
         if let connection = layer.connection, connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
@@ -75,7 +75,7 @@ final class CameraPreviewUIView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        previewLayer.videoGravity = .resizeAspect
+        previewLayer.videoGravity = .resizeAspectFill
         if let connection = previewLayer.connection,
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
