@@ -64,14 +64,23 @@ struct CameraScreen: View {
     }
 
     private var telemetryBar: some View {
-        HStack(spacing: 0) {
-            telemetryItem("SHUTTER", camera.shutterText)
-            telemetryItem("ISO", camera.isoText)
-            telemetryItem("WB", camera.wbText)
-            telemetryItem("FOCUS", camera.focusText)
-            telemetryItem("METER", camera.meterText)
+        VStack(spacing: 4) {
+            HStack(spacing: 0) {
+                telemetryItem("SHUTTER", camera.shutterText)
+                telemetryItem("ISO", camera.isoText)
+                telemetryItem("WB", camera.wbText)
+                telemetryItem("FOCUS", camera.focusText)
+                telemetryItem("METER", camera.meterText)
+            }
+            .padding(.vertical, 6)
+
+            if location.isReducedAccuracy {
+                Text("精确位置已关闭，地点可能不够准")
+                    .font(.caption2)
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+            }
         }
-        .padding(.vertical, 6)
     }
 
     private func telemetryItem(_ label: String, _ value: String) -> some View {

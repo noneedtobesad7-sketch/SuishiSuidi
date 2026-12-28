@@ -7,20 +7,25 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     @Published var placeName: String = "定位中…"
     @Published var coordinate: GeoCoordinate?
     @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
+    @Published var isReducedAccuracy = false
+    @Published var horizontalAccuracy: CLLocationAccuracy = -1
 
     private let manager = CLLocationManager()
     private let geocoder = CLGeocoder()
     private var isGeocoding = false
     private var pendingLocation: CLLocation?
     private var lastGeocodedLocation: CLLocation?
+    private var lastAcceptedLocation: CLLocation?
     private var lastGeocodeTime = Date.distantPast
+    private var hasFreshFix = false
 
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 25
+        manager.distanceFilter = kCLDistanceFilterNone
         authorizationStatus = manager.authorizationStatus
+        refreshAccuracyAuthorization()
     }
 
     func start() {
@@ -28,10 +33,12 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
+            refreshAccuracyAuthorization()
             manager.startUpdatingLocation()
         case .denied, .restricted:
             placeName = "未授权定位"
             coordinate = nil
+            isReducedAccuracy = false
         @unknown default:
             break
         }
@@ -43,6 +50,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorizationStatus = manager.authorizationStatus
+        refreshAccuracyAuthorization()
         switch manager.authorizationStatus {
         case .notDetermined:
             break
@@ -51,27 +59,103 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         case .denied, .restricted:
             placeName = "未授权定位"
             coordinate = nil
+            isReducedAccuracy = false
         @unknown default:
             break
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last, location.horizontalAccuracy >= 0 else { return }
-        coordinate = GeoCoordinate(location.coordinate)
-        if let lastGeocodedLocation,
-           location.distance(from: lastGeocodedLocation) < 25,
-           Date().timeIntervalSince(lastGeocodeTime) < 60 {
+        refreshAccuracyAuthorization()
+        guard let location = bestLocation(from: locations) else { return }
+        if shouldIgnoreStale(location) {
             return
         }
-        pendingLocation = location
-        reverseGeocodeIfNeeded()
+        if shouldIgnoreCoarserFix(location) {
+            return
+        }
+
+        hasFreshFix = true
+        lastAcceptedLocation = location
+        horizontalAccuracy = location.horizontalAccuracy
+        coordinate = GeoCoordinate(location.coordinate)
+        updateDistanceFilter(for: location)
+
+        if shouldRegeocode(location) {
+            pendingLocation = location
+            reverseGeocodeIfNeeded()
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if placeName == "定位中…" {
             placeName = "定位失败"
         }
+    }
+
+    private func bestLocation(from locations: [CLLocation]) -> CLLocation? {
+        locations
+            .filter { $0.horizontalAccuracy >= 0 }
+            .min { lhs, rhs in
+                if lhs.horizontalAccuracy == rhs.horizontalAccuracy {
+                    return lhs.timestamp > rhs.timestamp
+                }
+                return lhs.horizontalAccuracy < rhs.horizontalAccuracy
+            }
+    }
+
+    private func shouldIgnoreStale(_ location: CLLocation) -> Bool {
+        let age = abs(location.timestamp.timeIntervalSinceNow)
+        guard age > 15 else { return false }
+        return hasFreshFix || pendingLocation != nil || lastAcceptedLocation != nil
+    }
+
+    private func shouldIgnoreCoarserFix(_ location: CLLocation) -> Bool {
+        guard let lastAcceptedLocation else { return false }
+        let age = abs(location.timestamp.timeIntervalSinceNow)
+        if age > 15 {
+            return true
+        }
+        if lastAcceptedLocation.horizontalAccuracy > 0,
+           location.horizontalAccuracy > lastAcceptedLocation.horizontalAccuracy * 2,
+           location.horizontalAccuracy > 50,
+           location.distance(from: lastAcceptedLocation) < 80 {
+            return true
+        }
+        return false
+    }
+
+    private func shouldRegeocode(_ location: CLLocation) -> Bool {
+        guard let lastGeocodedLocation else { return true }
+        if accuracyImprovedSignificantly(from: lastGeocodedLocation, to: location) {
+            return true
+        }
+        if location.distance(from: lastGeocodedLocation) >= 5 {
+            return true
+        }
+        return Date().timeIntervalSince(lastGeocodeTime) >= 60
+    }
+
+    private func accuracyImprovedSignificantly(from previous: CLLocation, to current: CLLocation) -> Bool {
+        guard previous.horizontalAccuracy > 0, current.horizontalAccuracy > 0 else {
+            return current.horizontalAccuracy > 0 && current.horizontalAccuracy <= 30
+        }
+        if current.horizontalAccuracy <= 30 && previous.horizontalAccuracy > 30 {
+            return true
+        }
+        return current.horizontalAccuracy < previous.horizontalAccuracy * 0.7
+    }
+
+    private func updateDistanceFilter(for location: CLLocation) {
+        if location.horizontalAccuracy > 0 && location.horizontalAccuracy <= 30 {
+            manager.distanceFilter = 5
+        } else {
+            manager.distanceFilter = kCLDistanceFilterNone
+        }
+    }
+
+    private func refreshAccuracyAuthorization() {
+        isReducedAccuracy = manager.accuracyAuthorization == .reducedAccuracy
     }
 
     private func reverseGeocodeIfNeeded() {
@@ -114,7 +198,9 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     static func displayName(for mapItem: MKMapItem) async -> String {
-        let coordinate = GeoCoordinate(mapItem.placemark.coordinate)
+        let coordinate = ChinaCoordinateConverter.storageCoordinate(
+            fromMapKit: mapItem.placemark.coordinate
+        )
         let specificName = trimmed(mapItem.name)
         var fields = AddressFields(placemark: mapItem.placemark)
 
@@ -160,14 +246,16 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         request.naturalLanguageQuery = trimmedAddress
         if let coordinate {
             request.region = MKCoordinateRegion(
-                center: coordinate.clCoordinate,
+                center: ChinaCoordinateConverter.mapKitCoordinate(fromStorage: coordinate),
                 span: MKCoordinateSpan(latitudeDelta: 0.8, longitudeDelta: 0.8)
             )
         }
 
         if let response = try? await MKLocalSearch(request: request).start(),
            let item = response.mapItems.first {
-            let matched = GeoCoordinate(item.placemark.coordinate)
+            let matched = ChinaCoordinateConverter.storageCoordinate(
+                fromMapKit: item.placemark.coordinate
+            )
             if matched.isValid {
                 return matched
             }

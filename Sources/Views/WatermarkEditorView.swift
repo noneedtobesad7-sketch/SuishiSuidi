@@ -12,6 +12,8 @@ struct WatermarkEditorView: View {
     let baselineDate: Date
     let baselineLocation: String
     let baselineCoordinate: GeoCoordinate?
+    var liveCoordinate: GeoCoordinate? = nil
+    var isReducedAccuracy: Bool = false
     var focus: WatermarkEditorFocus = .all
 
     @State private var timeText: String
@@ -29,12 +31,16 @@ struct WatermarkEditorView: View {
         baselineDate: Date,
         baselineLocation: String,
         baselineCoordinate: GeoCoordinate?,
+        liveCoordinate: GeoCoordinate? = nil,
+        isReducedAccuracy: Bool = false,
         focus: WatermarkEditorFocus = .all
     ) {
         _editor = ObservedObject(wrappedValue: editor)
         self.baselineDate = baselineDate
         self.baselineLocation = baselineLocation
         self.baselineCoordinate = baselineCoordinate
+        self.liveCoordinate = liveCoordinate
+        self.isReducedAccuracy = isReducedAccuracy
         self.focus = focus
         let currentDate = editor.timeOverride ?? baselineDate
         _timeDraft = State(initialValue: currentDate)
@@ -181,6 +187,8 @@ struct WatermarkEditorView: View {
                 locationText: $locationDraft,
                 coordinate: $coordinateDraft,
                 fallbackCoordinate: baselineCoordinate,
+                liveCoordinate: liveCoordinate,
+                isReducedAccuracy: isReducedAccuracy,
                 onResolvedPlace: {
                     suppressAddressGeocode = true
                     coordinateMatchMessage = nil

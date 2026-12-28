@@ -73,6 +73,8 @@ struct ContentView: View {
                 baselineDate: baselineDate,
                 baselineLocation: baselineLocation,
                 baselineCoordinate: baselineCoordinate,
+                liveCoordinate: location.coordinate,
+                isReducedAccuracy: location.isReducedAccuracy,
                 focus: focus
             )
         }

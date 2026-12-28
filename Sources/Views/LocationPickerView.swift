@@ -6,6 +6,8 @@ struct LocationPickerView: View {
     @Binding var locationText: String
     @Binding var coordinate: GeoCoordinate?
     var fallbackCoordinate: GeoCoordinate?
+    var liveCoordinate: GeoCoordinate?
+    var isReducedAccuracy: Bool = false
     var onResolvedPlace: (() -> Void)?
 
     @State private var query = ""
@@ -30,6 +32,11 @@ struct LocationPickerView: View {
                     Task { await search() }
                 }
                 .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+
+                Button("当前位置") {
+                    Task { await useCurrentLocation() }
+                }
+                .disabled(liveCoordinate == nil && fallbackCoordinate == nil)
             }
 
             if isSearching {
@@ -43,6 +50,11 @@ struct LocationPickerView: View {
             if let searchMessage {
                 Text(searchMessage)
                     .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if isReducedAccuracy {
+                Text("系统精确位置已关闭，定位可能会偏差较大。")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
@@ -74,17 +86,21 @@ struct LocationPickerView: View {
 
             MapReader { proxy in
                 Map(position: $cameraPosition) {
+                    UserAnnotation()
                     if let selectedCoordinate {
                         Marker(
                             locationText.isEmpty ? "所选地点" : locationText,
-                            coordinate: selectedCoordinate.clCoordinate
+                            coordinate: ChinaCoordinateConverter.mapKitCoordinate(
+                                fromStorage: selectedCoordinate
+                            )
                         )
                     }
                 }
                 .mapStyle(.standard)
                 .onTapGesture { position in
                     if let tapped = proxy.convert(position, from: .local) {
-                        Task { await pick(coordinate: GeoCoordinate(tapped)) }
+                        let storage = ChinaCoordinateConverter.storageCoordinate(fromMapKit: tapped)
+                        Task { await pick(coordinate: storage) }
                     }
                 }
             }
@@ -114,7 +130,7 @@ struct LocationPickerView: View {
         request.naturalLanguageQuery = trimmed
         if let selectedCoordinate {
             request.region = MKCoordinateRegion(
-                center: selectedCoordinate.clCoordinate,
+                center: ChinaCoordinateConverter.mapKitCoordinate(fromStorage: selectedCoordinate),
                 span: MKCoordinateSpan(latitudeDelta: 0.4, longitudeDelta: 0.4)
             )
         }
@@ -127,7 +143,9 @@ struct LocationPickerView: View {
                 return PlaceSearchResult(
                     name: name,
                     subtitle: subtitle == name ? "" : subtitle,
-                    coordinate: GeoCoordinate(item.placemark.coordinate),
+                    coordinate: ChinaCoordinateConverter.storageCoordinate(
+                        fromMapKit: item.placemark.coordinate
+                    ),
                     mapItem: item
                 )
             }
@@ -161,6 +179,11 @@ struct LocationPickerView: View {
         locationText = await LocationService.displayName(forCoordinate: tapped)
     }
 
+    private func useCurrentLocation() async {
+        guard let current = liveCoordinate ?? fallbackCoordinate else { return }
+        await pick(coordinate: current)
+    }
+
     private func syncSelection(_ value: GeoCoordinate?, recenter: Bool) {
         selectedCoordinate = value
         guard recenter, let value else { return }
@@ -170,7 +193,7 @@ struct LocationPickerView: View {
     private func region(for coordinate: GeoCoordinate) -> MapCameraPosition {
         .region(
             MKCoordinateRegion(
-                center: coordinate.clCoordinate,
+                center: ChinaCoordinateConverter.mapKitCoordinate(fromStorage: coordinate),
                 span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
             )
         )
