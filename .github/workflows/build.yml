@@ -5,6 +5,16 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -12,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Show toolchain
         run: |
@@ -51,13 +63,48 @@ jobs:
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
+          VERSION=$(awk '/MARKETING_VERSION:/ {gsub(/"/, "", $2); print $2; exit}' project.yml)
+          BUILD=$(awk '/CURRENT_PROJECT_VERSION:/ {gsub(/"/, "", $2); print $2; exit}' project.yml)
+          IPA_NAME="Suishisuidi-v${VERSION}-build${BUILD}-unsigned.ipa"
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Suishisuidi.app Payload/
-          zip -r -q Suishisuidi-unsigned.ipa Payload
-          ls -lh Suishisuidi-unsigned.ipa
+          zip -r -q "$IPA_NAME" Payload
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          ls -lh "$IPA_NAME"
+
+      - name: Generate SHA256 checksum
+        run: |
+          set -euo pipefail
+          shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256"
+          cat "${IPA_NAME}.sha256"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
           name: Suishisuidi-unsigned-ipa
-          path: Suishisuidi-unsigned.ipa
+          path: |
+            Suishisuidi-v*-unsigned.ipa
+            Suishisuidi-v*-unsigned.ipa.sha256
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          TITLE="随时随地 v${VERSION}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release ${TAG}"
+            gh release upload "$TAG" "$IPA_NAME" "${IPA_NAME}.sha256" --clobber
+            gh release edit "$TAG" --title "$TITLE"
+          else
+            echo "Creating release ${TAG}"
+            gh release create "$TAG" "$IPA_NAME" "${IPA_NAME}.sha256" \
+              --title "$TITLE" \
+              --generate-notes \
+              --target "$GITHUB_SHA"
+          fi

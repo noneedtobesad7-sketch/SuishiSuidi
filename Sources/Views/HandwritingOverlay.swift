@@ -7,37 +7,60 @@ struct HandwritingOverlay: View {
     let onCancel: () -> Void
 
     @StateObject private var session = HandwritingSession()
-    @State private var drawing = PKDrawing()
-    @State private var resetID = UUID()
+    @State private var strokes: [[CGPoint]] = []
+    @State private var activeStroke: [CGPoint] = []
+    @State private var canvasSize: CGSize = .zero
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.62)
+            Color.black.opacity(0.28)
                 .ignoresSafeArea()
 
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 HStack {
                     Text("手写输入")
                         .font(.headline)
                     Spacer()
+                    languagePicker
                     Button("取消") {
                         onCancel()
                     }
                 }
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white)
-                    HandwritingCanvas(
-                        drawing: $drawing,
-                        onChange: { newDrawing in
-                            session.drawingDidChange(newDrawing)
+                GeometryReader { geometry in
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                            .background(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .fill(Color.white.opacity(0.06))
+                            )
+
+                        Canvas { context, size in
+                            let live = strokes + (activeStroke.isEmpty ? [] : [activeStroke])
+                            BrushStroke.draw(
+                                strokes: live,
+                                lineWidth: 0.016,
+                                color: .white,
+                                in: &context,
+                                size: size,
+                                paintStyle: true
+                            )
                         }
-                    )
-                    .id(resetID)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .allowsHitTesting(false)
+
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .gesture(drawGesture(size: geometry.size))
+                    }
+                    .onAppear {
+                        canvasSize = geometry.size
+                    }
+                    .onChange(of: geometry.size) { _, newSize in
+                        canvasSize = newSize
+                    }
                 }
-                .frame(height: 300)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 TextField("手写识别结果", text: $session.recognizedText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
@@ -57,7 +80,7 @@ struct HandwritingOverlay: View {
                     Spacer()
                     Button {
                         Task {
-                            await session.recognize(drawing)
+                            await session.recognize(makeDrawing())
                         }
                     } label: {
                         if session.isRecognizing {
@@ -66,7 +89,7 @@ struct HandwritingOverlay: View {
                             Text("识别")
                         }
                     }
-                    .disabled(drawing.strokes.isEmpty || session.isRecognizing)
+                    .disabled(strokes.isEmpty || session.isRecognizing)
                     .buttonStyle(.bordered)
 
                     Button("放进文字框") {
@@ -86,54 +109,82 @@ struct HandwritingOverlay: View {
             }
             .padding(16)
             .background(
-                Color(uiColor: .systemBackground),
+                Color.black.opacity(0.42),
                 in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
-            .padding(16)
+            .padding(12)
         }
+    }
+
+    private var languagePicker: some View {
+        HStack(spacing: 6) {
+            ForEach(HandwritingLanguageMode.allCases) { mode in
+                Button(mode.title) {
+                    session.languageMode = mode
+                    if !strokes.isEmpty {
+                        Task { await session.recognize(makeDrawing()) }
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    session.languageMode == mode ? Color.white : Color.white.opacity(0.14),
+                    in: Capsule()
+                )
+                .foregroundStyle(session.languageMode == mode ? Color.black : Color.white)
+            }
+        }
+    }
+
+    private func drawGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { value in
+                activeStroke.append(normalized(value.location, size: size))
+            }
+            .onEnded { value in
+                activeStroke.append(normalized(value.location, size: size))
+                if activeStroke.count >= 2 {
+                    strokes.append(activeStroke)
+                }
+                activeStroke = []
+                session.drawingDidChange(makeDrawing())
+            }
     }
 
     private func clearCanvas() {
-        drawing = PKDrawing()
-        resetID = UUID()
+        strokes = []
+        activeStroke = []
         session.reset()
     }
-}
 
-private struct HandwritingCanvas: UIViewRepresentable {
-    @Binding var drawing: PKDrawing
-    let onChange: (PKDrawing) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
-
-    func makeUIView(context: Context) -> PKCanvasView {
-        let canvasView = PKCanvasView()
-        canvasView.drawing = drawing
-        canvasView.drawingPolicy = .anyInput
-        canvasView.tool = PKInkingTool(.pen, color: .black, width: 3)
-        canvasView.backgroundColor = .clear
-        canvasView.isOpaque = false
-        canvasView.isScrollEnabled = false
-        canvasView.delegate = context.coordinator
-        return canvasView
-    }
-
-    func updateUIView(_ uiView: PKCanvasView, context: Context) {
-        context.coordinator.parent = self
-    }
-
-    final class Coordinator: NSObject, PKCanvasViewDelegate {
-        var parent: HandwritingCanvas
-
-        init(_ parent: HandwritingCanvas) {
-            self.parent = parent
+    private func makeDrawing() -> PKDrawing {
+        let size = canvasSize == .zero ? CGSize(width: 320, height: 420) : canvasSize
+        let ink = PKInk(.pen, color: .black)
+        let pkStrokes: [PKStroke] = strokes.compactMap { stroke in
+            guard stroke.count >= 2 else { return nil }
+            let points = stroke.enumerated().map { index, point in
+                PKStrokePoint(
+                    location: CGPoint(x: point.x * size.width, y: point.y * size.height),
+                    timeOffset: TimeInterval(index) * 0.012,
+                    size: CGSize(width: 6, height: 6),
+                    opacity: 1,
+                    force: 1,
+                    azimuth: 0,
+                    altitude: .pi / 2
+                )
+            }
+            let path = PKStrokePath(controlPoints: points, creationDate: Date())
+            return PKStroke(ink: ink, path: path)
         }
+        return PKDrawing(strokes: pkStrokes)
+    }
 
-        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            parent.drawing = canvasView.drawing
-            parent.onChange(canvasView.drawing)
-        }
+    private func normalized(_ point: CGPoint, size: CGSize) -> CGPoint {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        return CGPoint(
+            x: min(max(point.x / size.width, 0), 1),
+            y: min(max(point.y / size.height, 0), 1)
+        )
     }
 }

@@ -6,9 +6,11 @@ struct ContentView: View {
     @StateObject private var camera = CameraController()
     @StateObject private var location = LocationService()
 
-    @State private var showingWatermarkSheet = false
+    @State private var editorFocus: WatermarkEditorFocus?
+    @State private var showingFormatSheet = false
     @State private var baselineDate = Date()
     @State private var baselineLocation = ""
+    @State private var baselineCoordinate: GeoCoordinate?
 
     var body: some View {
         ZStack {
@@ -21,12 +23,19 @@ struct ContentView: View {
                     location: location,
                     editor: editor,
                     onCapture: capture,
-                    onEditWatermark: openWatermarkEditor
+                    onEditWatermark: { openWatermarkEditor(.all) },
+                    onEditTime: { openWatermarkEditor(.time) },
+                    onEditLocation: { openWatermarkEditor(.location) },
+                    onEditFormat: { showingFormatSheet = true },
+                    onImportPhoto: importPhoto
                 )
             case .review:
                 ReviewScreen(
                     editor: editor,
-                    onEditWatermark: openWatermarkEditor,
+                    onEditWatermark: { openWatermarkEditor(.all) },
+                    onEditTime: { openWatermarkEditor(.time) },
+                    onEditLocation: { openWatermarkEditor(.location) },
+                    onEditFormat: { showingFormatSheet = true },
                     onSave: save,
                     onCancel: {
                         editor.cancelReview()
@@ -58,12 +67,17 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
-        .sheet(isPresented: $showingWatermarkSheet) {
+        .sheet(item: $editorFocus) { focus in
             WatermarkEditorView(
                 editor: editor,
                 baselineDate: baselineDate,
-                baselineLocation: baselineLocation
+                baselineLocation: baselineLocation,
+                baselineCoordinate: baselineCoordinate,
+                focus: focus
             )
+        }
+        .sheet(isPresented: $showingFormatSheet) {
+            FormatEditorView(editor: editor)
         }
         .alert(
             "出错了",
@@ -80,27 +94,31 @@ struct ContentView: View {
         }
     }
 
-    private func openWatermarkEditor() {
+    private func openWatermarkEditor(_ focus: WatermarkEditorFocus) {
         if editor.mode == .review {
             baselineDate = editor.capturedAt
             baselineLocation = editor.capturedLocation
+            baselineCoordinate = editor.capturedCoordinate
         } else {
             baselineDate = Date()
             baselineLocation = location.placeName
+            baselineCoordinate = location.coordinate
         }
-        showingWatermarkSheet = true
+        editorFocus = focus
     }
 
     private func capture() {
         Task { @MainActor in
             let captureDate = Date()
             let capturedLocation = location.placeName
+            let capturedCoordinate = location.coordinate
             do {
                 let image = try await camera.capturePhoto()
                 editor.enterReview(
                     image: image,
                     capturedAt: captureDate,
-                    capturedLocation: capturedLocation
+                    capturedLocation: capturedLocation,
+                    capturedCoordinate: capturedCoordinate
                 )
             } catch {
                 editor.saveError = "拍照失败：\(error.localizedDescription)"
@@ -108,13 +126,28 @@ struct ContentView: View {
         }
     }
 
+    private func importPhoto(_ image: UIImage) {
+        editor.enterReview(
+            image: image,
+            capturedAt: Date(),
+            capturedLocation: location.placeName,
+            capturedCoordinate: location.coordinate
+        )
+    }
+
     private func save() {
         guard let image = editor.capturedImage, !editor.isSaving else { return }
         let timeText = WatermarkFormatter.timeString(
-            editor.timeOverride ?? editor.capturedAt
+            editor.timeOverride ?? editor.capturedAt,
+            format: editor.timeFormat
         )
         let locationText = (editor.locationOverride ?? editor.capturedLocation)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let coordinateText = editor.showCoordinates
+            ? WatermarkFormatter.coordinateString(
+                editor.coordinateOverride ?? editor.capturedCoordinate
+            )
+            : ""
         let annotations = editor.annotations
 
         editor.isSaving = true
@@ -123,6 +156,7 @@ struct ContentView: View {
                 image: image,
                 timeText: timeText,
                 locationText: locationText,
+                coordinateText: coordinateText,
                 annotations: annotations
             )
             do {
@@ -132,6 +166,16 @@ struct ContentView: View {
                 editor.isSaving = false
                 editor.saveError = error.localizedDescription
             }
+        }
+    }
+}
+
+extension WatermarkEditorFocus: Identifiable {
+    var id: String {
+        switch self {
+        case .all: return "all"
+        case .time: return "time"
+        case .location: return "location"
         }
     }
 }

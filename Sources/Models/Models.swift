@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreLocation
 
 enum AppMode {
     case camera
@@ -58,6 +59,38 @@ enum ShapeKind: String, CaseIterable, Identifiable {
     }
 }
 
+enum TimeWatermarkFormat: String, CaseIterable, Identifiable {
+    case dateTimeSeconds
+    case dateTime
+    case dateOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dateTimeSeconds: return "日期 + 时分秒"
+        case .dateTime: return "日期 + 时分"
+        case .dateOnly: return "仅日期"
+        }
+    }
+}
+
+enum HandwritingLanguageMode: String, CaseIterable, Identifiable {
+    case mixed
+    case chinese
+    case english
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mixed: return "中英"
+        case .chinese: return "中文"
+        case .english: return "English"
+        }
+    }
+}
+
 struct ShapeAnnotation {
     var kind: ShapeKind
     var strokes: [[CGPoint]]
@@ -89,26 +122,116 @@ struct Annotation: Identifiable {
         self.id = id
         self.body = body
     }
+
+    var inkStrokes: [[CGPoint]]? {
+        switch body {
+        case .ink(let ink):
+            return ink.strokes
+        case .shape(let shape) where shape.kind == .line:
+            return shape.strokes
+        default:
+            return nil
+        }
+    }
+}
+
+struct GeoCoordinate: Equatable {
+    var latitude: Double
+    var longitude: Double
+
+    init(latitude: Double, longitude: Double) {
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+
+    init(_ coordinate: CLLocationCoordinate2D) {
+        self.latitude = coordinate.latitude
+        self.longitude = coordinate.longitude
+    }
+
+    var clCoordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    var isValid: Bool {
+        CLLocationCoordinate2DIsValid(clCoordinate)
+            && latitude >= -90 && latitude <= 90
+            && longitude >= -180 && longitude <= 180
+    }
 }
 
 enum LayoutMetrics {
-    static let annotationLineWidth: CGFloat = 0.006
+    static let annotationLineWidth: CGFloat = 0.013
     static let watermarkTimeFontRatio: CGFloat = 0.040
     static let watermarkLocationFontRatio: CGFloat = 0.032
+    static let watermarkCoordinateFontRatio: CGFloat = 0.028
     static let watermarkPaddingRatio: CGFloat = 0.035
     static let watermarkSpacingRatio: CGFloat = 0.006
     static let textBoxPaddingRatio: CGFloat = 0.006
 }
 
 enum WatermarkFormatter {
-    private static let timeFormatter: DateFormatter = {
+    private static let dateTimeSecondsFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter
     }()
 
-    static func timeString(_ date: Date) -> String {
-        timeFormatter.string(from: date)
+    private static let dateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
+
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static func timeString(
+        _ date: Date,
+        format: TimeWatermarkFormat = .dateTimeSeconds
+    ) -> String {
+        switch format {
+        case .dateTimeSeconds:
+            return dateTimeSecondsFormatter.string(from: date)
+        case .dateTime:
+            return dateTimeFormatter.string(from: date)
+        case .dateOnly:
+            return dateOnlyFormatter.string(from: date)
+        }
+    }
+
+    static func parseTime(_ text: String) -> Date? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let formatters = [
+            dateTimeSecondsFormatter,
+            dateTimeFormatter,
+            dateOnlyFormatter
+        ]
+        for formatter in formatters {
+            if let date = formatter.date(from: trimmed) {
+                return date
+            }
+        }
+        return nil
+    }
+
+    static func coordinateString(_ coordinate: GeoCoordinate?) -> String {
+        guard let coordinate, coordinate.isValid else { return "" }
+        let latHemisphere = coordinate.latitude >= 0 ? "N" : "S"
+        let lonHemisphere = coordinate.longitude >= 0 ? "E" : "W"
+        return String(
+            format: "%.5f°%@  %.5f°%@",
+            abs(coordinate.latitude),
+            latHemisphere,
+            abs(coordinate.longitude),
+            lonHemisphere
+        )
     }
 }

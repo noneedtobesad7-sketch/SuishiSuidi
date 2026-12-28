@@ -5,6 +5,9 @@ struct ReviewScreen: View {
     @ObservedObject var editor: EditorState
 
     let onEditWatermark: () -> Void
+    let onEditTime: () -> Void
+    let onEditLocation: () -> Void
+    let onEditFormat: () -> Void
     let onSave: () -> Void
     let onCancel: () -> Void
 
@@ -13,7 +16,7 @@ struct ReviewScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(red: 0.16, green: 0.12, blue: 0.09).ignoresSafeArea()
 
             if let image = editor.capturedImage {
                 VStack(spacing: 10) {
@@ -58,8 +61,15 @@ struct ReviewScreen: View {
 
             Spacer()
 
+            Button("格式", action: onEditFormat)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                .foregroundStyle(.white)
+
             Button(action: onEditWatermark) {
-                Label("水印", systemImage: "textformat")
+                Label("水印", systemImage: "paintbrush.pointed")
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -82,9 +92,17 @@ struct ReviewScreen: View {
 
             WatermarkOverlay(
                 timeText: WatermarkFormatter.timeString(
-                    editor.timeOverride ?? editor.capturedAt
+                    editor.timeOverride ?? editor.capturedAt,
+                    format: editor.timeFormat
                 ),
-                locationText: displayedLocation
+                locationText: displayedLocation,
+                coordinateText: editor.showCoordinates
+                    ? WatermarkFormatter.coordinateString(
+                        editor.displayedCoordinate(fallback: editor.capturedCoordinate)
+                    )
+                    : "",
+                onTapTime: onEditTime,
+                onTapLocation: onEditLocation
             )
 
             AnnotationRenderer(annotations: editor.annotations)
@@ -107,7 +125,7 @@ struct ReviewScreen: View {
 
     private var toolBar: some View {
         HStack(spacing: 10) {
-            toolButton("标记", systemImage: "pencil.tip", tool: .marker)
+            toolButton("标记", systemImage: "paintbrush.pointed", tool: .marker)
             toolButton("文字", systemImage: "textbox", tool: .text)
 
             Spacer()
@@ -157,24 +175,23 @@ struct ReviewScreen: View {
     private var hintBar: some View {
         Text(hintText)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.white.opacity(0.7))
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var hintText: String {
         switch editor.activeTool {
         case .marker:
-            return "画符号后自动识别；箭头、加号、叉请两笔连着画"
+            return "用画笔描符号；箭头可一笔、两笔或三笔，停顿稍长也会继续组合识别"
         case .text:
-            return "在照片上画一个框，然后用手写输入文字"
+            return "在照片上画一个框，然后在透明画布上用画笔手写"
         case .idle:
-            return "选择「标记」或「文字」后在照片上操作"
+            return "点时间或地点可直接改水印；选择「标记」或「文字」后在照片上操作"
         }
     }
 
     private var displayedLocation: String {
-        (editor.locationOverride ?? editor.capturedLocation)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        editor.displayedLocation(fallback: editor.capturedLocation)
     }
 
     private func toolButton(
@@ -202,30 +219,52 @@ struct ReviewScreen: View {
 
     private func handleShapeGroup(_ strokes: [[CGPoint]]) {
         if let result = ShapeRecognizer.recognize(strokes) {
-            editor.addAnnotation(
-                Annotation(
+            addRecognized(result)
+            return
+        }
+
+        if let last = editor.annotations.last,
+           let merged = ShapeRecognizer.recognizeMerging(previous: last, newStrokes: strokes) {
+            editor.replaceLastAnnotation(
+                with: Annotation(
                     body: .shape(
                         ShapeAnnotation(
-                            kind: result.kind,
-                            strokes: result.strokes,
+                            kind: merged.kind,
+                            strokes: merged.strokes,
                             lineWidth: LayoutMetrics.annotationLineWidth
                         )
                     )
                 )
             )
-            editor.showToast("识别为：\(result.kind.title)")
-        } else {
-            editor.addAnnotation(
-                Annotation(
-                    body: .ink(
-                        InkAnnotation(
-                            strokes: strokes,
-                            lineWidth: LayoutMetrics.annotationLineWidth
-                        )
-                    )
-                )
-            )
+            editor.showToast("识别为：\(merged.kind.title)")
+            return
         }
+
+        editor.addAnnotation(
+            Annotation(
+                body: .ink(
+                    InkAnnotation(
+                        strokes: strokes,
+                        lineWidth: LayoutMetrics.annotationLineWidth
+                    )
+                )
+            )
+        )
+    }
+
+    private func addRecognized(_ result: ShapeRecognitionResult) {
+        editor.addAnnotation(
+            Annotation(
+                body: .shape(
+                    ShapeAnnotation(
+                        kind: result.kind,
+                        strokes: result.strokes,
+                        lineWidth: LayoutMetrics.annotationLineWidth
+                    )
+                )
+            )
+        )
+        editor.showToast("识别为：\(result.kind.title)")
     }
 
     private func applyText(_ text: String, to rect: CGRect) {
@@ -263,7 +302,7 @@ struct ReviewScreen: View {
                 } header: {
                     Text("支持手绘识别的符号")
                 } footer: {
-                    Text("箭头、加号、叉号用两笔画；问号、感叹号需要带点。识别不出时保留原手绘。")
+                    Text("箭头可以一笔画完，也可以分两笔或三笔。加号、叉号用两笔。问号、感叹号需要带点。识别不出时保留原手绘。")
                 }
             }
             .navigationTitle("符号列表")

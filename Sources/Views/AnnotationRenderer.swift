@@ -10,25 +10,29 @@ struct AnnotationRenderer: View {
                     for annotation in annotations {
                         switch annotation.body {
                         case .shape(let shape):
-                            draw(
+                            BrushStroke.draw(
                                 strokes: shape.strokes,
                                 lineWidth: shape.lineWidth,
-                                context: &context,
-                                size: size
+                                color: .white,
+                                in: &context,
+                                size: size,
+                                paintStyle: false
                             )
                         case .ink(let ink):
-                            draw(
+                            BrushStroke.draw(
                                 strokes: ink.strokes,
                                 lineWidth: ink.lineWidth,
-                                context: &context,
-                                size: size
+                                color: .white,
+                                in: &context,
+                                size: size,
+                                paintStyle: true
                             )
                         case .text:
                             break
                         }
                     }
                 }
-                .shadow(color: .black.opacity(0.55), radius: 1.5, x: 0, y: 1)
+                .shadow(color: .black.opacity(0.5), radius: 1.4, x: 0, y: 1)
 
                 ForEach(annotations) { annotation in
                     if case .text(let textBox) = annotation.body {
@@ -50,40 +54,5 @@ struct AnnotationRenderer: View {
             }
         }
         .allowsHitTesting(false)
-    }
-
-    private func draw(
-        strokes: [[CGPoint]],
-        lineWidth: CGFloat,
-        context: inout GraphicsContext,
-        size: CGSize
-    ) {
-        var path = Path()
-        for stroke in strokes where !stroke.isEmpty {
-            let first = stroke[0]
-            path.move(
-                to: CGPoint(
-                    x: first.x * size.width,
-                    y: first.y * size.height
-                )
-            )
-            for point in stroke.dropFirst() {
-                path.addLine(
-                    to: CGPoint(
-                        x: point.x * size.width,
-                        y: point.y * size.height
-                    )
-                )
-            }
-        }
-        context.stroke(
-            path,
-            with: .color(.white),
-            style: StrokeStyle(
-                lineWidth: max(1, lineWidth * size.width),
-                lineCap: .round,
-                lineJoin: .round
-            )
-        )
     }
 }
