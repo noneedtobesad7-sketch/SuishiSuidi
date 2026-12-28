@@ -137,18 +137,22 @@ struct LocationPickerView: View {
 
         do {
             let response = try await MKLocalSearch(request: request).start()
-            results = response.mapItems.compactMap { item in
-                guard let name = item.name, !name.isEmpty else { return nil }
-                let subtitle = LocationService.displayName(for: item.placemark, specificName: name)
-                return PlaceSearchResult(
-                    name: name,
-                    subtitle: subtitle == name ? "" : subtitle,
-                    coordinate: ChinaCoordinateConverter.storageCoordinate(
-                        fromMapKit: item.placemark.coordinate
-                    ),
-                    mapItem: item
+            var resolved: [PlaceSearchResult] = []
+            for item in response.mapItems {
+                guard let name = item.name, !name.isEmpty else { continue }
+                let subtitle = await LocationService.displayName(for: item)
+                resolved.append(
+                    PlaceSearchResult(
+                        name: name,
+                        subtitle: subtitle == name ? "" : subtitle,
+                        coordinate: ChinaCoordinateConverter.storageCoordinate(
+                            fromMapKit: item.placemark.coordinate
+                        ),
+                        mapItem: item
+                    )
                 )
             }
+            results = resolved
             if results.isEmpty {
                 searchMessage = "没有找到相关地点"
             }

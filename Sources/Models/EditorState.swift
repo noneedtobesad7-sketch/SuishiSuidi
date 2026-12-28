@@ -108,6 +108,14 @@ final class EditorState: ObservableObject {
         updateAnnotation(selected)
     }
 
+    func clearAnnotations() {
+        guard !annotations.isEmpty else { return }
+        pushUndo()
+        annotations = []
+        redoStack.removeAll()
+        selectedAnnotationID = nil
+    }
+
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(annotations)
