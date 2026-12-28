@@ -2,8 +2,17 @@ import SwiftUI
 
 struct AnnotationInputView: View {
     let tool: AnnotationTool
+    let annotations: [Annotation]
+    let selectedID: UUID?
+    let strokeColor: AnnotationColor
+    let lineWidth: CGFloat
     let onShapeGroup: ([[CGPoint]]) -> Void
     let onTextRect: (CGRect) -> Void
+    let onSelect: (UUID?) -> Void
+    let onBeginMove: () -> Void
+    let onMove: (UUID, CGPoint) -> Void
+    let onDelete: (UUID) -> Void
+    let onEditText: (UUID) -> Void
 
     @State private var activeStroke: [CGPoint] = []
     @State private var pendingStrokes: [[CGPoint]] = []
@@ -11,19 +20,21 @@ struct AnnotationInputView: View {
     @State private var textRect: CGRect?
     @State private var recognitionTask: Task<Void, Never>?
     @State private var groupToken = UUID()
+    @State private var movingID: UUID?
+    @State private var lastMovePoint: CGPoint?
+    @State private var didMove = false
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 Canvas { context, size in
                     let strokes = pendingStrokes + (activeStroke.isEmpty ? [] : [activeStroke])
                     BrushStroke.draw(
                         strokes: strokes,
-                        lineWidth: LayoutMetrics.annotationLineWidth,
-                        color: .white,
+                        lineWidth: lineWidth,
+                        color: strokeColor.color,
                         in: &context,
-                        size: size,
-                        paintStyle: true
+                        size: size
                     )
 
                     if let rect = textRect {
@@ -40,20 +51,25 @@ struct AnnotationInputView: View {
                         )
                     }
                 }
-                .shadow(color: .black.opacity(0.45), radius: 1.2, x: 0, y: 1)
                 .allowsHitTesting(false)
 
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(dragGesture(size: geometry.size))
+
+                if tool == .idle, let selected = annotations.first(where: { $0.id == selectedID }) {
+                    selectionChrome(for: selected, size: geometry.size)
+                }
             }
         }
-        .allowsHitTesting(tool != .idle)
+        .allowsHitTesting(tool != .idle || !annotations.isEmpty)
         .onChange(of: tool) { _, _ in
             flushPending()
             activeStroke = []
             textStart = nil
             textRect = nil
+            movingID = nil
+            lastMovePoint = nil
         }
         .onDisappear {
             recognitionTask?.cancel()
@@ -61,12 +77,57 @@ struct AnnotationInputView: View {
         }
     }
 
+    private func selectionChrome(for annotation: Annotation, size: CGSize) -> some View {
+        let box = annotation.boundingBox
+        let display = CGRect(
+            x: box.minX * size.width,
+            y: box.minY * size.height,
+            width: box.width * size.width,
+            height: box.height * size.height
+        )
+        return HStack(spacing: 6) {
+            Button {
+                onDelete(annotation.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(Color.black.opacity(0.72), in: Circle())
+            }
+            .buttonStyle(.plain)
+
+            if case .text = annotation.body {
+                Button {
+                    onEditText(annotation.id)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(Color.black.opacity(0.72), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(Color.black.opacity(0.72), in: Circle())
+        }
+        .position(
+            x: min(max(display.maxX, 54), size.width - 18),
+            y: max(display.minY - 16, 16)
+        )
+    }
+
     private func dragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
                 switch tool {
                 case .idle:
-                    break
+                    handleIdleChanged(value, size: size)
                 case .marker:
                     if activeStroke.isEmpty {
                         cancelRecognitionTimer()
@@ -87,7 +148,7 @@ struct AnnotationInputView: View {
             .onEnded { value in
                 switch tool {
                 case .idle:
-                    break
+                    handleIdleEnded(value, size: size)
                 case .marker:
                     activeStroke.append(normalized(value.location, size: size))
                     if activeStroke.count >= 2 {
@@ -106,6 +167,46 @@ struct AnnotationInputView: View {
                     }
                 }
             }
+    }
+
+    private func handleIdleChanged(_ value: DragGesture.Value, size: CGSize) {
+        let point = normalized(value.location, size: size)
+        if movingID == nil {
+            if let hit = hitTest(normalized(value.startLocation, size: size)) {
+                movingID = hit.id
+                lastMovePoint = normalized(value.startLocation, size: size)
+                didMove = false
+                onSelect(hit.id)
+            }
+        }
+        guard let movingID, let lastMovePoint else { return }
+        let delta = CGPoint(x: point.x - lastMovePoint.x, y: point.y - lastMovePoint.y)
+        if hypot(delta.x, delta.y) > 0.002 {
+            if !didMove {
+                onBeginMove()
+                didMove = true
+            }
+            onMove(movingID, delta)
+            self.lastMovePoint = point
+        }
+    }
+
+    private func handleIdleEnded(_ value: DragGesture.Value, size: CGSize) {
+        let start = normalized(value.startLocation, size: size)
+        if !didMove {
+            if let hit = hitTest(start) {
+                onSelect(hit.id)
+            } else {
+                onSelect(nil)
+            }
+        }
+        movingID = nil
+        lastMovePoint = nil
+        didMove = false
+    }
+
+    private func hitTest(_ point: CGPoint) -> Annotation? {
+        annotations.reversed().first { $0.contains(point) }
     }
 
     private func normalized(_ point: CGPoint, size: CGSize) -> CGPoint {

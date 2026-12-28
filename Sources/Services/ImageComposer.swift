@@ -50,11 +50,9 @@ enum ImageComposer {
             weight: .semibold,
             maxWidth: maxWidth
         )
-        let locationFont = TextFitter.fitSingleLineFont(
-            text: locationText,
-            baseSize: width * LayoutMetrics.watermarkLocationFontRatio,
-            weight: .regular,
-            maxWidth: maxWidth
+        let locationFont = UIFont.systemFont(
+            ofSize: width * LayoutMetrics.watermarkLocationFontRatio,
+            weight: .regular
         )
         let coordinateFont = TextFitter.fitSingleLineFont(
             text: coordinateText,
@@ -67,18 +65,29 @@ enum ImageComposer {
             .font: timeFont,
             .foregroundColor: UIColor.white
         ]
+        let locationStyle = NSMutableParagraphStyle()
+        locationStyle.lineBreakMode = .byWordWrapping
         let locationAttrs: [NSAttributedString.Key: Any] = [
             .font: locationFont,
-            .foregroundColor: UIColor.white
+            .foregroundColor: UIColor.white,
+            .paragraphStyle: locationStyle
         ]
         let coordinateAttrs: [NSAttributedString.Key: Any] = [
             .font: coordinateFont,
             .foregroundColor: UIColor.white
         ]
         let timeHeight = (timeText as NSString).size(withAttributes: timeAttrs).height
-        let locationHeight = locationText.isEmpty
-            ? 0
-            : (locationText as NSString).size(withAttributes: locationAttrs).height
+        let locationHeight: CGFloat
+        if locationText.isEmpty {
+            locationHeight = 0
+        } else {
+            locationHeight = (locationText as NSString).boundingRect(
+                with: CGSize(width: maxWidth, height: width * 0.18),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: locationAttrs,
+                context: nil
+            ).height
+        }
         let coordinateHeight = coordinateText.isEmpty
             ? 0
             : (coordinateText as NSString).size(withAttributes: coordinateAttrs).height
@@ -106,8 +115,10 @@ enum ImageComposer {
         if !locationText.isEmpty {
             y += spacing
             (locationText as NSString).draw(
-                in: CGRect(x: padding, y: y, width: maxWidth, height: locationHeight),
-                withAttributes: locationAttrs
+                with: CGRect(x: padding, y: y, width: maxWidth, height: locationHeight),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: locationAttrs,
+                context: nil
             )
             y += locationHeight
         }
@@ -126,20 +137,8 @@ enum ImageComposer {
         size: CGSize,
         annotations: [Annotation]
     ) {
-        let width = size.width
-        let shadowOffset = CGSize(width: 0, height: width * 0.001)
-        let shadowBlur = width * 0.002
-
-        context.saveGState()
-        context.setShadow(
-            offset: shadowOffset,
-            blur: shadowBlur,
-            color: UIColor.black.withAlphaComponent(0.6).cgColor
-        )
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        context.setStrokeColor(UIColor.white.cgColor)
-        context.setFillColor(UIColor.white.cgColor)
 
         for annotation in annotations {
             switch annotation.body {
@@ -147,34 +146,29 @@ enum ImageComposer {
                 BrushStroke.drawUIKit(
                     strokes: shape.strokes,
                     lineWidth: shape.lineWidth,
-                    color: .white,
+                    color: shape.color.uiColor,
                     context: context,
-                    size: size,
-                    paintStyle: false
+                    size: size
                 )
             case .ink(let ink):
                 BrushStroke.drawUIKit(
                     strokes: ink.strokes,
                     lineWidth: ink.lineWidth,
-                    color: .white,
+                    color: ink.color.uiColor,
                     context: context,
-                    size: size,
-                    paintStyle: true
+                    size: size
                 )
             case .text:
                 break
             }
         }
-        context.restoreGState()
 
         for annotation in annotations {
             guard case .text(let textBox) = annotation.body else { continue }
             drawText(
                 textBox,
                 context: context,
-                size: size,
-                shadowOffset: shadowOffset,
-                shadowBlur: shadowBlur
+                size: size
             )
         }
     }
@@ -182,9 +176,7 @@ enum ImageComposer {
     private static func drawText(
         _ textBox: TextBoxAnnotation,
         context: CGContext,
-        size: CGSize,
-        shadowOffset: CGSize,
-        shadowBlur: CGFloat
+        size: CGSize
     ) {
         guard !textBox.text.isEmpty else { return }
         let rect = CGRect(
@@ -199,7 +191,7 @@ enum ImageComposer {
         style.lineBreakMode = .byWordWrapping
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: UIColor.white,
+            .foregroundColor: textBox.color.uiColor,
             .paragraphStyle: style
         ]
         let attributed = NSAttributedString(string: textBox.text, attributes: attributes)
@@ -217,9 +209,9 @@ enum ImageComposer {
 
         context.saveGState()
         context.setShadow(
-            offset: shadowOffset,
-            blur: shadowBlur,
-            color: UIColor.black.withAlphaComponent(0.6).cgColor
+            offset: CGSize(width: 0, height: size.width * 0.001),
+            blur: size.width * 0.002,
+            color: UIColor.black.withAlphaComponent(0.45).cgColor
         )
         attributed.draw(
             with: drawRect,

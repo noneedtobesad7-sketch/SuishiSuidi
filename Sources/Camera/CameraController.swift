@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import UIKit
 import Combine
+import CoreMedia
 
 enum CameraError: LocalizedError {
     case notAuthorized
@@ -26,6 +27,12 @@ enum CameraError: LocalizedError {
     }
 }
 
+struct ZoomPreset: Identifiable, Equatable {
+    var id: String { label }
+    let label: String
+    let factor: CGFloat
+}
+
 final class CameraController: NSObject, ObservableObject {
     @Published var isAuthorized: Bool = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     @Published var isReady = false
@@ -33,12 +40,23 @@ final class CameraController: NSObject, ObservableObject {
     @Published var position: AVCaptureDevice.Position = .back
     @Published var flashMode: AVCaptureDevice.FlashMode = .off
     @Published var zoomFactor: CGFloat = 1.0
+    @Published var minZoomFactor: CGFloat = 1.0
+    @Published var maxZoomFactor: CGFloat = 3.0
+    @Published var zoomPresets: [ZoomPreset] = [
+        ZoomPreset(label: "25", factor: 1.0),
+        ZoomPreset(label: "35", factor: 1.4),
+        ZoomPreset(label: "50", factor: 2.0)
+    ]
     @Published var exposureBias: Float = 0
     @Published var minExposureBias: Float = -2
     @Published var maxExposureBias: Float = 2
+    @Published var shutterText = "AUTO"
+    @Published var isoText = "AUTO"
+    @Published var wbText = "AUTO"
+    @Published var focusText = "AF"
+    @Published var meterText = "AVG"
 
     let session = AVCaptureSession()
-    let maxZoomFactor: CGFloat = 3.0
 
     private let photoOutput = AVCapturePhotoOutput()
     private let sessionQueue = DispatchQueue(label: "suishisuidi.camera.session")
@@ -46,6 +64,9 @@ final class CameraController: NSObject, ObservableObject {
     private var currentPosition: AVCaptureDevice.Position = .back
     private var isConfigured = false
     private var activeDelegate: PhotoCaptureDelegate?
+    private var telemetryTimer: DispatchSourceTimer?
+    private var focusLockedUntil = Date.distantPast
+    private var usesUltraWideBase = false
 
     override init() {
         super.init()
@@ -84,6 +105,7 @@ final class CameraController: NSObject, ObservableObject {
     func stop() {
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            self.stopTelemetryTimer()
             if self.session.isRunning {
                 self.session.stopRunning()
             }
@@ -95,7 +117,15 @@ final class CameraController: NSObject, ObservableObject {
 
     func toggleFlash() {
         guard position != .front else { return }
-        let newMode: AVCaptureDevice.FlashMode = (flashMode == .on) ? .off : .on
+        let newMode: AVCaptureDevice.FlashMode
+        switch flashMode {
+        case .off:
+            newMode = .on
+        case .on:
+            newMode = .auto
+        default:
+            newMode = .off
+        }
         DispatchQueue.main.async { [weak self] in
             self?.flashMode = newMode
         }
@@ -105,11 +135,8 @@ final class CameraController: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self, self.isConfigured, let oldInput = self.videoInput else { return }
             let newPosition: AVCaptureDevice.Position = (self.currentPosition == .back) ? .front : .back
-            guard let newDevice = AVCaptureDevice.default(
-                .builtInWideAngleCamera,
-                for: .video,
-                position: newPosition
-            ), let newInput = try? AVCaptureDeviceInput(device: newDevice) else {
+            guard let newDevice = self.preferredDevice(for: newPosition),
+                  let newInput = try? AVCaptureDeviceInput(device: newDevice) else {
                 return
             }
 
@@ -126,14 +153,7 @@ final class CameraController: NSObject, ObservableObject {
                 self.resetDeviceControls(newDevice)
                 self.session.commitConfiguration()
                 self.configurePhotoConnection()
-                DispatchQueue.main.async {
-                    self.position = newPosition
-                    self.flashMode = .off
-                    self.zoomFactor = 1.0
-                    self.exposureBias = 0
-                    self.minExposureBias = newDevice.minExposureTargetBias
-                    self.maxExposureBias = newDevice.maxExposureTargetBias
-                }
+                self.publishDeviceState(newDevice, position: newPosition, resetFlash: true)
             } else {
                 self.session.addInput(oldInput)
                 self.session.commitConfiguration()
@@ -141,21 +161,24 @@ final class CameraController: NSObject, ObservableObject {
         }
     }
 
-    func setZoom(_ factor: CGFloat) {
-        let target = max(1.0, min(factor, maxZoomFactor))
+    func setZoom(_ factor: CGFloat, animated: Bool = false) {
         sessionQueue.async { [weak self] in
             guard let self, let device = self.videoInput?.device else { return }
-            let upper = min(self.maxZoomFactor, device.maxAvailableVideoZoomFactor)
-            let clamped = max(device.minAvailableVideoZoomFactor, min(target, upper))
+            let display = self.clampedDisplayZoom(factor, device: device)
+            let deviceZoom = self.deviceZoom(fromDisplay: display, device: device)
             do {
                 try device.lockForConfiguration()
-                device.videoZoomFactor = clamped
+                if animated {
+                    device.ramp(toVideoZoomFactor: deviceZoom, withRate: 8)
+                } else {
+                    device.videoZoomFactor = deviceZoom
+                }
                 device.unlockForConfiguration()
             } catch {
                 return
             }
             DispatchQueue.main.async {
-                self.zoomFactor = clamped
+                self.zoomFactor = display
             }
         }
     }
@@ -188,6 +211,10 @@ final class CameraController: NSObject, ObservableObject {
                 device.unlockForConfiguration()
             } catch {
                 return
+            }
+            self.focusLockedUntil = Date().addingTimeInterval(2.4)
+            DispatchQueue.main.async {
+                self.focusText = "LOCK"
             }
         }
     }
@@ -258,6 +285,7 @@ final class CameraController: NSObject, ObservableObject {
             if !self.session.isRunning {
                 self.session.startRunning()
             }
+            self.startTelemetryTimer()
             DispatchQueue.main.async {
                 self.isReady = self.session.isRunning
             }
@@ -298,28 +326,29 @@ final class CameraController: NSObject, ObservableObject {
         session.commitConfiguration()
         isConfigured = true
         configurePhotoConnection()
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.position = self.currentPosition
-            self.flashMode = .off
-            self.zoomFactor = 1.0
-            self.exposureBias = 0
-            if let device = self.videoInput?.device {
-                self.minExposureBias = device.minExposureTargetBias
-                self.maxExposureBias = device.maxExposureTargetBias
-            }
-        }
+        publishDeviceState(input.device, position: currentPosition, resetFlash: true)
     }
 
     private func makeInput(for position: AVCaptureDevice.Position) -> AVCaptureDeviceInput? {
-        guard let device = AVCaptureDevice.default(
-            .builtInWideAngleCamera,
-            for: .video,
-            position: position
-        ) else {
-            return nil
-        }
+        guard let device = preferredDevice(for: position) else { return nil }
         return try? AVCaptureDeviceInput(device: device)
+    }
+
+    private func preferredDevice(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+        if position == .back {
+            let types: [AVCaptureDevice.DeviceType] = [
+                .builtInTripleCamera,
+                .builtInDualWideCamera,
+                .builtInDualCamera,
+                .builtInWideAngleCamera
+            ]
+            for type in types {
+                if let device = AVCaptureDevice.default(type, for: .video, position: .back) {
+                    return device
+                }
+            }
+        }
+        return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
     }
 
     private func configurePhotoConnection() {
@@ -330,20 +359,152 @@ final class CameraController: NSObject, ObservableObject {
     }
 
     private func resetDeviceControls(_ device: AVCaptureDevice) {
+        usesUltraWideBase = device.constituentDevices.contains {
+            $0.deviceType == .builtInUltraWideCamera
+        }
+        let startDisplay: CGFloat = 1.0
+        let startDevice = deviceZoom(fromDisplay: startDisplay, device: device)
         do {
             try device.lockForConfiguration()
-            device.videoZoomFactor = 1.0
+            device.videoZoomFactor = startDevice
             if device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusMode = .continuousAutoFocus
             }
             if device.isExposureModeSupported(.continuousAutoExposure) {
                 device.exposureMode = .continuousAutoExposure
             }
+            if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
             device.setExposureTargetBias(0, completionHandler: nil)
             device.unlockForConfiguration()
         } catch {
             // Defaults are good enough if this fails.
         }
+    }
+
+    private func publishDeviceState(
+        _ device: AVCaptureDevice,
+        position: AVCaptureDevice.Position,
+        resetFlash: Bool
+    ) {
+        let minDisplay = displayZoom(fromDevice: device.minAvailableVideoZoomFactor, device: device)
+        let maxDisplay = min(
+            3.0,
+            displayZoom(fromDevice: device.maxAvailableVideoZoomFactor, device: device)
+        )
+        let presets = makeZoomPresets(minZoom: minDisplay, maxZoom: maxDisplay)
+        DispatchQueue.main.async {
+            self.position = position
+            if resetFlash {
+                self.flashMode = .off
+            }
+            self.zoomFactor = 1.0
+            self.minZoomFactor = minDisplay
+            self.maxZoomFactor = max(maxDisplay, minDisplay)
+            self.zoomPresets = presets
+            self.exposureBias = 0
+            self.minExposureBias = device.minExposureTargetBias
+            self.maxExposureBias = device.maxExposureTargetBias
+            self.focusText = "AF"
+        }
+    }
+
+    private func makeZoomPresets(minZoom: CGFloat, maxZoom: CGFloat) -> [ZoomPreset] {
+        let candidates: [ZoomPreset] = [
+            ZoomPreset(label: "13", factor: 0.5),
+            ZoomPreset(label: "25", factor: 1.0),
+            ZoomPreset(label: "35", factor: 1.4),
+            ZoomPreset(label: "50", factor: 2.0)
+        ]
+        return candidates.filter { preset in
+            preset.factor + 0.01 >= minZoom && preset.factor - 0.01 <= maxZoom
+        }
+    }
+
+    private func clampedDisplayZoom(_ factor: CGFloat, device: AVCaptureDevice) -> CGFloat {
+        let minDisplay = displayZoom(fromDevice: device.minAvailableVideoZoomFactor, device: device)
+        let maxDisplay = min(
+            3.0,
+            displayZoom(fromDevice: device.maxAvailableVideoZoomFactor, device: device)
+        )
+        return min(max(factor, minDisplay), max(maxDisplay, minDisplay))
+    }
+
+    private func displayZoom(fromDevice factor: CGFloat, device: AVCaptureDevice) -> CGFloat {
+        usesUltraWideBase ? factor / 2.0 : factor
+    }
+
+    private func deviceZoom(fromDisplay factor: CGFloat, device: AVCaptureDevice) -> CGFloat {
+        let raw = usesUltraWideBase ? factor * 2.0 : factor
+        return min(max(raw, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
+    }
+
+    private func startTelemetryTimer() {
+        stopTelemetryTimer()
+        let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
+        timer.schedule(deadline: .now(), repeating: 0.25)
+        timer.setEventHandler { [weak self] in
+            self?.refreshTelemetry()
+        }
+        telemetryTimer = timer
+        timer.resume()
+    }
+
+    private func stopTelemetryTimer() {
+        telemetryTimer?.cancel()
+        telemetryTimer = nil
+    }
+
+    private func refreshTelemetry() {
+        guard let device = videoInput?.device else { return }
+        let shutter = Self.shutterString(from: device.exposureDuration)
+        let isoValue = device.iso
+        let iso = isoValue > 0 ? "\(Int(isoValue.rounded()))" : "AUTO"
+        let focus: String
+        if Date() < focusLockedUntil
+            || device.focusMode == .locked
+            || device.focusMode == .autoFocus {
+            focus = "LOCK"
+        } else {
+            focus = "AF"
+        }
+        if Date() >= focusLockedUntil,
+           device.focusMode == .autoFocus,
+           device.isFocusModeSupported(.continuousAutoFocus) {
+            do {
+                try device.lockForConfiguration()
+                device.focusMode = .continuousAutoFocus
+                if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+                device.unlockForConfiguration()
+            } catch {
+                // Keep the current focus mode if the device cannot be locked.
+            }
+        }
+        let display = displayZoom(fromDevice: device.videoZoomFactor, device: device)
+        DispatchQueue.main.async {
+            self.shutterText = shutter
+            self.isoText = iso
+            self.wbText = "AUTO"
+            self.focusText = focus
+            self.meterText = "AVG"
+            self.zoomFactor = display
+        }
+    }
+
+    private static func shutterString(from duration: CMTime) -> String {
+        let seconds = CMTimeGetSeconds(duration)
+        guard seconds.isFinite, seconds > 0 else { return "AUTO" }
+        if seconds >= 1 {
+            if abs(seconds - seconds.rounded()) < 0.05 {
+                return "\(Int(seconds.rounded()))"
+            }
+            return String(format: "%.1f", seconds)
+        }
+        let reciprocal = Int((1.0 / seconds).rounded())
+        return reciprocal > 0 ? "1/\(reciprocal)" : "AUTO"
     }
 }
 

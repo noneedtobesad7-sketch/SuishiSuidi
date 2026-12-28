@@ -19,6 +19,10 @@ struct WatermarkEditorView: View {
     @State private var locationDraft: String
     @State private var coordinateDraft: GeoCoordinate?
     @State private var parseError: String?
+    @State private var isMatchingCoordinate = false
+    @State private var coordinateMatchMessage: String?
+    @State private var geocodeTask: Task<Void, Never>?
+    @State private var suppressAddressGeocode = false
 
     init(
         editor: EditorState,
@@ -58,9 +62,11 @@ struct WatermarkEditorView: View {
                     Button("恢复真实时间和地点") {
                         timeDraft = baselineDate
                         timeText = WatermarkFormatter.timeString(baselineDate, format: editor.timeFormat)
+                        suppressAddressGeocode = true
                         locationDraft = baselineLocation
                         coordinateDraft = baselineCoordinate
                         parseError = nil
+                        coordinateMatchMessage = nil
                     }
                 }
             }
@@ -73,6 +79,9 @@ struct WatermarkEditorView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { apply() }
                 }
+            }
+            .onDisappear {
+                geocodeTask?.cancel()
             }
         }
     }
@@ -129,25 +138,92 @@ struct WatermarkEditorView: View {
             TextField("输入地点", text: $locationDraft)
                 .textInputAutocapitalization(.never)
                 .disableAutocorrection(true)
+                .onSubmit {
+                    Task { await matchCoordinateFromAddress() }
+                }
+                .onChange(of: locationDraft) { _, newValue in
+                    if suppressAddressGeocode {
+                        suppressAddressGeocode = false
+                        return
+                    }
+                    scheduleAddressGeocode(newValue)
+                }
+
+            Button("按地址更新经纬度") {
+                Task { await matchCoordinateFromAddress() }
+            }
+            .disabled(
+                locationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || isMatchingCoordinate
+            )
+
+            if isMatchingCoordinate {
+                Text("正在匹配经纬度…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if let coordinateMatchMessage {
+                Text(coordinateMatchMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let coordinateDraft {
+                Text("将写入水印的经纬度：\(WatermarkFormatter.coordinateString(coordinateDraft))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("当前还没有可用经纬度")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
 
             LocationPickerView(
                 locationText: $locationDraft,
                 coordinate: $coordinateDraft,
-                fallbackCoordinate: baselineCoordinate
+                fallbackCoordinate: baselineCoordinate,
+                onResolvedPlace: {
+                    suppressAddressGeocode = true
+                    coordinateMatchMessage = nil
+                }
             )
 
             Text("真实地点：\(baselineLocation)")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            if let coordinateDraft {
-                Text("经纬度：\(WatermarkFormatter.coordinateString(coordinateDraft))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         } header: {
             Text("地点")
         } footer: {
-            Text("可以手动输入地点，也可以在地图上搜索或点选。")
+            Text("可以手动输入地点，也可以在地图上搜索或点选。改地址后会自动匹配经纬度。")
+        }
+    }
+
+    private func scheduleAddressGeocode(_ address: String) {
+        geocodeTask?.cancel()
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        geocodeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            await matchCoordinateFromAddress()
+        }
+    }
+
+    @MainActor
+    private func matchCoordinateFromAddress() async {
+        let trimmed = locationDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isMatchingCoordinate = true
+        coordinateMatchMessage = nil
+        let matched = await LocationService.geocodeAddress(
+            trimmed,
+            near: coordinateDraft ?? baselineCoordinate
+        )
+        isMatchingCoordinate = false
+        if let matched {
+            coordinateDraft = matched
+            coordinateMatchMessage = "已按地址更新经纬度"
+        } else {
+            coordinateMatchMessage = "没有匹配到经纬度，可改用地图选点"
         }
     }
 

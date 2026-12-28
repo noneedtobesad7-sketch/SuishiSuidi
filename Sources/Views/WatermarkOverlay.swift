@@ -21,6 +21,7 @@ struct WatermarkOverlay: View {
                         text: timeText,
                         fontSize: geometry.size.width * LayoutMetrics.watermarkTimeFontRatio,
                         weight: .semibold,
+                        lineLimit: 1,
                         action: onTapTime
                     )
 
@@ -29,6 +30,7 @@ struct WatermarkOverlay: View {
                             text: locationText,
                             fontSize: geometry.size.width * LayoutMetrics.watermarkLocationFontRatio,
                             weight: .regular,
+                            lineLimit: 3,
                             action: onTapLocation
                         )
                     }
@@ -38,6 +40,7 @@ struct WatermarkOverlay: View {
                             text: coordinateText,
                             fontSize: geometry.size.width * LayoutMetrics.watermarkCoordinateFontRatio,
                             weight: .regular,
+                            lineLimit: 1,
                             action: onTapLocation
                         )
                     }
@@ -54,11 +57,12 @@ struct WatermarkOverlay: View {
         text: String,
         fontSize: CGFloat,
         weight: Font.Weight,
+        lineLimit: Int,
         action: (() -> Void)?
     ) -> some View {
         let label = Text(text)
             .font(.system(size: fontSize, weight: weight))
-            .lineLimit(1)
+            .lineLimit(lineLimit)
             .minimumScaleFactor(0.5)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
