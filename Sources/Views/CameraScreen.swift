@@ -25,11 +25,11 @@ struct CameraScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            GalleryWallBackground()
 
             VStack(spacing: 10) {
-                telemetryBar
-                viewfinder
+                galleryPlaque
+                framedViewfinder
                 exposureStrip
                 shutterBar
             }
@@ -63,38 +63,59 @@ struct CameraScreen: View {
         }
     }
 
-    private var telemetryBar: some View {
-        VStack(spacing: 4) {
+    private var galleryPlaque: some View {
+        VStack(spacing: 5) {
+            Text("随时随地")
+                .font(.system(size: 12, weight: .medium, design: .serif))
+                .tracking(3.2)
+                .foregroundStyle(GalleryTheme.ivory.opacity(0.88))
+
             HStack(spacing: 0) {
-                telemetryItem("SHUTTER", camera.shutterText)
-                telemetryItem("ISO", camera.isoText)
-                telemetryItem("WB", camera.wbText)
-                telemetryItem("FOCUS", camera.focusText)
-                telemetryItem("METER", camera.meterText)
+                plaqueItem("快门", camera.shutterText)
+                plaqueItem("ISO", camera.isoText)
+                plaqueItem("白平衡", camera.wbText)
+                plaqueItem("对焦", camera.focusText)
+                plaqueItem("测光", camera.meterText)
             }
-            .padding(.vertical, 6)
 
             if location.isReducedAccuracy {
                 Text("精确位置已关闭，地点可能不够准")
                     .font(.caption2)
-                    .foregroundStyle(Color.white.opacity(0.55))
+                    .foregroundStyle(GalleryTheme.stone.opacity(0.9))
                     .frame(maxWidth: .infinity)
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(GalleryTheme.plaque.opacity(0.92))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(GalleryTheme.brass.opacity(0.28), lineWidth: 0.8)
+                )
+        )
     }
 
-    private func telemetryItem(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 3) {
+    private func plaqueItem(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
             Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.6)
-                .foregroundStyle(Color.white.opacity(0.42))
+                .font(.system(size: 9, weight: .medium, design: .serif))
+                .tracking(0.4)
+                .foregroundStyle(GalleryTheme.stone.opacity(0.85))
             Text(value)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(GalleryTheme.ivory)
                 .monospacedDigit()
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var framedViewfinder: some View {
+        GalleryPictureFrame {
+            viewfinder
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var viewfinder: some View {
@@ -150,26 +171,25 @@ struct CameraScreen: View {
                     }
                     .accessibilityLabel("格式与网格")
                 }
-                .padding(12)
+                .padding(10)
 
                 Spacer()
 
                 zoomPills
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 12)
             }
 
             if !camera.isAuthorized {
                 permissionOverlay
             } else if !camera.isReady {
                 ProgressView()
-                    .tint(.white)
+                    .tint(GalleryTheme.ivory)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(Rectangle())
         .gesture(
             MagnificationGesture()
                 .onChanged { value in
@@ -193,10 +213,14 @@ struct CameraScreen: View {
                 } label: {
                     Text(preset.label)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(active ? GalleryTheme.ink : GalleryTheme.ivory)
                         .frame(width: 38, height: 38)
                         .background(
-                            Circle().fill(active ? Color(red: 0.898, green: 0.224, blue: 0.208) : Color.black.opacity(0.45))
+                            Circle().fill(active ? GalleryTheme.brass : Color.black.opacity(0.42))
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(GalleryTheme.ivory.opacity(active ? 0.0 : 0.28), lineWidth: 0.8)
                         )
                 }
                 .buttonStyle(.plain)
@@ -207,10 +231,10 @@ struct CameraScreen: View {
 
     private var exposureStrip: some View {
         VStack(spacing: 6) {
-            Text("EV OFFSET")
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(Color(red: 0.898, green: 0.224, blue: 0.208))
+            Text("曝光")
+                .font(.system(size: 11, weight: .medium, design: .serif))
+                .tracking(1.6)
+                .foregroundStyle(GalleryTheme.brass)
 
             HStack(spacing: 12) {
                 Button {
@@ -225,7 +249,7 @@ struct CameraScreen: View {
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(GalleryTheme.ivory)
                     .frame(width: 44)
                 }
                 .buttonStyle(.plain)
@@ -249,7 +273,7 @@ struct CameraScreen: View {
                         Text("水印")
                             .font(.system(size: 11, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(GalleryTheme.ivory)
                     .frame(width: 44)
                 }
                 .buttonStyle(.plain)
@@ -272,11 +296,14 @@ struct CameraScreen: View {
             Button(action: onCapture) {
                 ZStack {
                     Circle()
-                        .stroke(Color.white, lineWidth: 4)
+                        .stroke(GalleryTheme.ivory, lineWidth: 3.5)
                         .frame(width: 74, height: 74)
                     Circle()
-                        .fill(Color.white)
-                        .frame(width: 60, height: 60)
+                        .stroke(GalleryTheme.brass.opacity(0.85), lineWidth: 1.2)
+                        .frame(width: 66, height: 66)
+                    Circle()
+                        .fill(GalleryTheme.ivory)
+                        .frame(width: 56, height: 56)
                         .scaleEffect(shutterPressed ? 0.88 : 1)
                 }
             }
@@ -303,9 +330,13 @@ struct CameraScreen: View {
             Button(action: camera.switchCamera) {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(GalleryTheme.ivory)
                     .frame(width: 48, height: 48)
-                    .background(Color.white.opacity(0.14), in: Circle())
+                    .background(GalleryTheme.plaque, in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(GalleryTheme.brass.opacity(0.35), lineWidth: 0.8)
+                    )
             }
             .buttonStyle(.plain)
             .disabled(camera.isCapturing)
@@ -318,8 +349,12 @@ struct CameraScreen: View {
     private var libraryThumb: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.12))
+                .fill(GalleryTheme.plaque)
                 .frame(width: 48, height: 48)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(GalleryTheme.brass.opacity(0.4), lineWidth: 0.9)
+                )
             if let thumbnail = editor.lastThumbnail {
                 Image(uiImage: thumbnail)
                     .resizable()
@@ -329,7 +364,7 @@ struct CameraScreen: View {
             } else {
                 Image(systemName: "photo")
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(GalleryTheme.ivory)
             }
         }
     }
@@ -342,18 +377,19 @@ struct CameraScreen: View {
                 .font(.headline)
             Text("允许后才能拍照")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(GalleryTheme.stone)
             Button("打开设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)
                 }
             }
             .buttonStyle(.borderedProminent)
+            .tint(GalleryTheme.brassDeep)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(GalleryTheme.ivory)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.82))
+        .background(GalleryTheme.wall.opacity(0.88))
     }
 
     private var flashIcon: String {
@@ -378,9 +414,13 @@ struct CameraScreen: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(GalleryTheme.ivory)
                 .frame(width: 38, height: 38)
-                .background(Color.black.opacity(0.45), in: Circle())
+                .background(Color.black.opacity(0.42), in: Circle())
+                .overlay(
+                    Circle()
+                        .stroke(GalleryTheme.ivory.opacity(0.22), lineWidth: 0.7)
+                )
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -426,7 +466,7 @@ private struct ExposureRulerSlider: View {
                     ForEach(0..<tickCount, id: \.self) { index in
                         let isCenter = index == tickCount / 2
                         Rectangle()
-                            .fill(isCenter ? Color(red: 0.898, green: 0.224, blue: 0.208) : Color.white.opacity(index % 5 == 0 ? 0.85 : 0.38))
+                            .fill(isCenter ? GalleryTheme.brass : GalleryTheme.ivory.opacity(index % 5 == 0 ? 0.82 : 0.34))
                             .frame(width: isCenter ? 2 : 1, height: isCenter ? 22 : (index % 5 == 0 ? 14 : 8))
                         if index < tickCount - 1 {
                             Spacer(minLength: 0)
@@ -435,7 +475,7 @@ private struct ExposureRulerSlider: View {
                 }
 
                 Rectangle()
-                    .fill(Color.white)
+                    .fill(GalleryTheme.ivory)
                     .frame(width: 2, height: 26)
                     .offset(x: (progress - 0.5) * width)
             }
@@ -463,7 +503,7 @@ private struct FocusReticle: View {
             let x = min(max(point.x, box / 2), geometry.size.width - box / 2)
             let y = min(max(point.y, box / 2), geometry.size.height - box / 2)
             RoundedRectangle(cornerRadius: 3)
-                .stroke(Color.white.opacity(0.92), lineWidth: 1.2)
+                .stroke(GalleryTheme.ivory.opacity(0.94), lineWidth: 1.2)
                 .frame(width: box, height: box)
                 .position(x: x, y: y)
         }
@@ -485,7 +525,7 @@ private struct GridOverlay: View {
                     path.addLine(to: CGPoint(x: geometry.size.width, y: y))
                 }
             }
-            .stroke(Color.white.opacity(0.35), lineWidth: 0.5)
+            .stroke(GalleryTheme.ivory.opacity(0.38), lineWidth: 0.5)
         }
         .allowsHitTesting(false)
     }

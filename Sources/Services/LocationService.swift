@@ -191,10 +191,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     static func displayName(for placemark: CLPlacemark, specificName: String? = nil) -> String {
-        let prefix = administrativePrefix(from: placemark)
-        let detail = specificDetail(from: placemark, specificName: specificName)
-        let combined = combine(prefix: prefix, detail: detail)
-        return combined.isEmpty ? "未知位置" : combined
+        assembleAddress(fields: AddressFields(placemark: placemark), specificName: specificName)
     }
 
     static func displayName(for mapItem: MKMapItem) async -> String {
@@ -208,18 +205,16 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             if let reverse = await reversePlacemark(for: coordinate) {
                 fields.mergeMissing(from: AddressFields(placemark: reverse))
                 if specificName == nil {
-                    return displayName(for: reverse, specificName: reverse.name)
+                    return assembleAddress(
+                        fields: fields,
+                        specificName: reverse.name
+                    )
                 }
             }
         }
 
-        let prefix = fields.administrativePrefix
-        let detail = specificDetail(
-            fields: fields,
-            specificName: specificName
-        )
-        let combined = combine(prefix: prefix, detail: detail)
-        if !combined.isEmpty {
+        let combined = assembleAddress(fields: fields, specificName: specificName)
+        if combined != "未知位置" {
             return combined
         }
         if let specificName {
@@ -302,68 +297,236 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         }
     }
 
-    private static func administrativePrefix(from placemark: CLPlacemark) -> String {
-        AddressFields(placemark: placemark).administrativePrefix
-    }
+    private static func assembleAddress(fields: AddressFields, specificName: String?) -> String {
+        var result = ""
+        var knownSegments: [String] = []
 
-    private static func specificDetail(from placemark: CLPlacemark, specificName: String?) -> String {
-        specificDetail(fields: AddressFields(placemark: placemark), specificName: specificName)
-    }
-
-    private static func specificDetail(fields: AddressFields, specificName: String?) -> String {
-        var detail = ""
-        append(fields.thoroughfare, into: &detail)
-        append(fields.subThoroughfare, into: &detail)
-        if let areas = fields.areasOfInterest {
-            for area in areas {
-                append(area, into: &detail)
+        func appendKnown(_ part: String?) {
+            deduplicatedAppend(part, into: &result, knownSegments: knownSegments)
+            if let value = trimmed(part) {
+                knownSegments.append(value)
             }
         }
-        append(fields.name, into: &detail)
-        append(specificName, into: &detail)
-        return detail
+
+        appendKnown(fields.country)
+        appendKnown(fields.administrativeArea)
+
+        let city = fields.locality ?? fields.subAdministrativeArea
+        if let city, let administrativeArea = fields.administrativeArea,
+           equivalentPlace(city, administrativeArea) {
+            knownSegments.append(city)
+        } else {
+            appendKnown(city)
+        }
+
+        appendKnown(fields.subLocality)
+        appendKnown(fields.thoroughfare)
+        appendKnown(fields.subThoroughfare)
+
+        if let leaf = bestSpecificName(
+            fields: fields,
+            specificName: specificName,
+            currentResult: result,
+            knownSegments: knownSegments
+        ) {
+            appendKnown(leaf)
+        }
+
+        return result.isEmpty ? "未知位置" : result
     }
 
-    private static func combine(prefix: String, detail: String) -> String {
-        if prefix.isEmpty { return detail }
-        if detail.isEmpty { return prefix }
-        if detail.contains(prefix) { return detail }
-        if prefix.contains(detail) { return prefix }
+    private static func bestSpecificName(
+        fields: AddressFields,
+        specificName: String?,
+        currentResult: String,
+        knownSegments: [String]
+    ) -> String? {
+        if let specificName = trimmed(specificName) {
+            return specificName
+        }
 
-        var result = prefix
-        append(detail, into: &result)
-        return result
+        let candidates = [fields.name, fields.areasOfInterest?.first].compactMap { trimmed($0) }
+        var best: String?
+        var bestRemainderCount = -1
+        for candidate in candidates {
+            var probe = currentResult
+            deduplicatedAppend(candidate, into: &probe, knownSegments: knownSegments)
+            let added = probe.count - currentResult.count
+            if added > bestRemainderCount {
+                bestRemainderCount = added
+                best = candidate
+            }
+        }
+        return bestRemainderCount > 0 ? best : candidates.first
     }
 
-    private static func append(_ part: String?, into result: inout String) {
-        guard let part = trimmed(part) else { return }
+    static func deduplicatedAppend(
+        _ rawPart: String?,
+        into result: inout String,
+        knownSegments: [String]
+    ) {
+        guard var remainder = trimmed(rawPart) else { return }
+        remainder = remainder.replacingOccurrences(of: " ", with: "")
+        guard !remainder.isEmpty else { return }
+
         if result.isEmpty {
-            result = part
-            return
-        }
-        if result.contains(part) {
-            return
-        }
-        if part.contains(result) {
-            result = part
+            result = remainder
             return
         }
 
-        var remainder = part
-        let overlapLimit = min(result.count, part.count)
-        if overlapLimit > 1 {
-            for length in stride(from: overlapLimit, through: 2, by: -1) {
-                let suffix = String(result.suffix(length))
-                if remainder.hasPrefix(suffix) {
-                    remainder = String(remainder.dropFirst(length))
-                    break
-                }
-            }
+        if result.contains(remainder) {
+            return
         }
+
+        remainder = strippedRemainder(remainder, result: result, knownSegments: knownSegments)
+        remainder = stripKnownDuplicates(remainder, knownSegments: knownSegments + [result])
+        remainder = remainder.trimmingCharacters(in: CharacterSet(charactersIn: " ,，、-/"))
+
         if remainder.isEmpty || result.contains(remainder) {
             return
         }
+        if remainder.contains(result) {
+            result = remainder
+            return
+        }
         result += remainder
+    }
+
+    private static func strippedRemainder(
+        _ rawPart: String,
+        result: String,
+        knownSegments: [String]
+    ) -> String {
+        var remainder = rawPart
+
+        if remainder.hasPrefix(result) {
+            remainder = String(remainder.dropFirst(result.count))
+        }
+
+        var aliases = Set<String>()
+        for segment in knownSegments {
+            aliases.formUnion(placeAliases(segment))
+        }
+        let orderedAliases = aliases
+            .filter { $0.count >= 2 }
+            .sorted { lhs, rhs in
+                if lhs.count == rhs.count { return lhs < rhs }
+                return lhs.count > rhs.count
+            }
+
+        var didStrip = true
+        while didStrip, !remainder.isEmpty {
+            didStrip = false
+
+            if remainder.hasPrefix(result), result.count >= 2 {
+                remainder = String(remainder.dropFirst(result.count))
+                didStrip = true
+                continue
+            }
+
+            for alias in orderedAliases where shouldStripLeading(
+                alias,
+                from: remainder,
+                result: result,
+                knownAliases: orderedAliases
+            ) {
+                remainder = String(remainder.dropFirst(alias.count))
+                didStrip = true
+                break
+            }
+            if didStrip { continue }
+
+            let overlapLimit = min(result.count, remainder.count)
+            if overlapLimit >= 2 {
+                for length in stride(from: overlapLimit, through: 2, by: -1) {
+                    let suffix = String(result.suffix(length))
+                    let suffixIsKnown = orderedAliases.contains(suffix) || length >= 3
+                    if suffixIsKnown, remainder.hasPrefix(suffix) {
+                        remainder = String(remainder.dropFirst(length))
+                        didStrip = true
+                        break
+                    }
+                }
+            }
+        }
+
+        return remainder
+    }
+
+    private static func shouldStripLeading(
+        _ alias: String,
+        from remainder: String,
+        result: String,
+        knownAliases: [String]
+    ) -> Bool {
+        guard remainder.hasPrefix(alias) else { return false }
+        let rest = String(remainder.dropFirst(alias.count))
+        if rest.isEmpty { return true }
+
+        if knownAliases.contains(where: { $0 != alias && rest.hasPrefix($0) && $0.count >= 2 }) {
+            return true
+        }
+
+        if let first = rest.first, first.isNumber {
+            return true
+        }
+
+        let continuations = ["号", "路", "街", "巷", "弄", "村", "镇", "乡", "道", "段"]
+        if continuations.contains(where: { rest.hasPrefix($0) }) {
+            return true
+        }
+
+        // Full official names already present in the assembled address can be
+        // stripped from a longer POI/address, but short stems like「中国」must
+        // not eat names such as「中国银行」.
+        if alias.count >= 3, result.contains(alias) || result.hasSuffix(alias) {
+            return true
+        }
+        return false
+    }
+
+    private static func stripKnownDuplicates(_ rawPart: String, knownSegments: [String]) -> String {
+        var remainder = rawPart
+        let aliases = knownSegments
+            .flatMap { placeAliases($0) }
+            .filter { $0.count >= 2 }
+            .sorted { $0.count > $1.count }
+
+        for alias in aliases {
+            if remainder == alias {
+                return ""
+            }
+            if remainder.hasSuffix(alias), remainder.count > alias.count, alias.count >= 3 {
+                remainder = String(remainder.dropLast(alias.count))
+            }
+        }
+        return remainder
+    }
+
+    private static func placeAliases(_ segment: String) -> [String] {
+        guard let value = trimmed(segment) else { return [] }
+        var aliases = [value]
+        let suffixes = [
+            "特别行政区", "维吾尔自治区", "壮族自治区", "回族自治区", "自治区",
+            "自治州", "地区", "省", "市", "区", "县", "盟", "旗", "镇", "乡", "街道"
+        ]
+        for suffix in suffixes where value.hasSuffix(suffix) {
+            let stem = String(value.dropLast(suffix.count))
+            if stem.count >= 2 {
+                aliases.append(stem)
+            }
+        }
+        if value == "中国" || value == "中华人民共和国" {
+            aliases.append(contentsOf: ["中国", "中华人民共和国"])
+        }
+        return Array(Set(aliases))
+    }
+
+    private static func equivalentPlace(_ lhs: String, _ rhs: String) -> Bool {
+        if lhs == rhs { return true }
+        let left = Set(placeAliases(lhs))
+        let right = Set(placeAliases(rhs))
+        return !left.isDisjoint(with: right)
     }
 
     private static func trimmed(_ value: String?) -> String? {
@@ -401,20 +564,6 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
                 || administrativeArea == nil
                 || locality == nil
                 || subLocality == nil
-        }
-
-        var administrativePrefix: String {
-            var result = ""
-            LocationService.append(country, into: &result)
-            LocationService.append(administrativeArea, into: &result)
-            if locality == nil {
-                LocationService.append(subAdministrativeArea, into: &result)
-            }
-            LocationService.append(locality, into: &result)
-            LocationService.append(subLocality, into: &result)
-            LocationService.append(thoroughfare, into: &result)
-            LocationService.append(subThoroughfare, into: &result)
-            return result
         }
 
         mutating func mergeMissing(from other: AddressFields) {

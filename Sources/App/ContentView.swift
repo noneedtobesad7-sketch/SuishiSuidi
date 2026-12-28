@@ -14,7 +14,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            GalleryWallBackground()
 
             switch editor.mode {
             case .camera:
