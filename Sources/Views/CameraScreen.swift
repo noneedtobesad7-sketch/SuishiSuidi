@@ -65,20 +65,41 @@ struct CameraScreen: View {
     }
 
     private var topPaintRow: some View {
-        HStack(spacing: 10) {
-            paintChip("格式", color: Color(red: 0.86, green: 0.55, blue: 0.22), action: onEditFormat)
-            paintChip("水印", color: Color(red: 0.25, green: 0.48, blue: 0.78), action: onEditWatermark)
+        ZStack {
+            HStack(spacing: 10) {
+                paintChip("格式", color: Color(red: 0.86, green: 0.55, blue: 0.22), action: onEditFormat)
+                paintChip("水印", color: Color(red: 0.25, green: 0.48, blue: 0.78), action: onEditWatermark)
 
-            if editor.hasManualOverrides {
-                Text("手动")
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color.yellow.opacity(0.28), in: Capsule())
-                    .foregroundStyle(.yellow)
+                if editor.hasManualOverrides {
+                    Text("手动")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.yellow.opacity(0.28), in: Capsule())
+                        .foregroundStyle(.yellow)
+                }
+
+                Spacer()
+
+                Button {
+                    showGrid.toggle()
+                } label: {
+                    Image(systemName: "grid")
+                        .font(.title3)
+                        .frame(width: 42, height: 42)
+                        .background(
+                            paintFill(
+                                showGrid
+                                    ? Color(red: 0.28, green: 0.62, blue: 0.42)
+                                    : Color(red: 0.38, green: 0.55, blue: 0.36)
+                            ),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .accessibilityLabel("网格")
             }
-
-            Spacer()
 
             Button(action: camera.toggleFlash) {
                 Image(systemName: flashIcon)
@@ -91,25 +112,6 @@ struct CameraScreen: View {
             .disabled(camera.position == .front || !camera.isAuthorized)
             .opacity(camera.position == .front ? 0.4 : 1)
             .accessibilityLabel("闪光灯")
-
-            Button {
-                showGrid.toggle()
-            } label: {
-                Image(systemName: "grid")
-                    .font(.title3)
-                    .frame(width: 42, height: 42)
-                    .background(
-                        paintFill(
-                            showGrid
-                                ? Color(red: 0.28, green: 0.62, blue: 0.42)
-                                : Color(red: 0.38, green: 0.55, blue: 0.36)
-                        ),
-                        in: Circle()
-                    )
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white)
-            .accessibilityLabel("网格")
         }
     }
 

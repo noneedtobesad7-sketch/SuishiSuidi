@@ -13,34 +13,46 @@ struct HandwritingOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.28)
+            Color.black.opacity(0.08)
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
 
             VStack(spacing: 12) {
                 HStack {
                     Text("手写输入")
                         .font(.headline)
+                        .shadow(color: .black.opacity(0.7), radius: 1.5, x: 0, y: 1)
                     Spacer()
                     languagePicker
                     Button("取消") {
                         onCancel()
                     }
+                    .shadow(color: .black.opacity(0.7), radius: 1.5, x: 0, y: 1)
                 }
+                .foregroundStyle(.white)
 
                 GeometryReader { geometry in
                     ZStack {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                            .stroke(Color.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
                             .background(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(Color.white.opacity(0.06))
+                                    .fill(Color.white.opacity(0.02))
                             )
 
                         Canvas { context, size in
                             let live = strokes + (activeStroke.isEmpty ? [] : [activeStroke])
                             BrushStroke.draw(
                                 strokes: live,
-                                lineWidth: 0.016,
+                                lineWidth: 0.020,
+                                color: Color.black.opacity(0.72),
+                                in: &context,
+                                size: size,
+                                paintStyle: true
+                            )
+                            BrushStroke.draw(
+                                strokes: live,
+                                lineWidth: 0.014,
                                 color: .white,
                                 in: &context,
                                 size: size,
@@ -109,7 +121,7 @@ struct HandwritingOverlay: View {
             }
             .padding(16)
             .background(
-                Color.black.opacity(0.42),
+                Color.black.opacity(0.16),
                 in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
             .padding(12)
