@@ -70,6 +70,9 @@ enum ShapeRecognizer {
 
         if nonDots.count == 1 {
             let stroke = nonDots[0]
+            if let arrow = recognizeSingleStrokeArrow(stroke) {
+                return arrow
+            }
             if let line = recognizeLine(stroke) {
                 return line
             }
@@ -83,6 +86,14 @@ enum ShapeRecognizer {
         }
 
         return nil
+    }
+
+    static func recognizeMerging(
+        previous: Annotation,
+        newStrokes: [[CGPoint]]
+    ) -> ShapeRecognitionResult? {
+        guard let previousStrokes = previous.inkStrokes else { return nil }
+        return recognize(previousStrokes + newStrokes)
     }
 
     private static func result(_ kind: ShapeKind, in rect: CGRect) -> ShapeRecognitionResult {
@@ -118,6 +129,7 @@ enum ShapeRecognizer {
     }
 
     private static func recognizeArrow(strokes: [[CGPoint]]) -> ShapeRecognitionResult? {
+        guard strokes.count >= 2, strokes.count <= 4 else { return nil }
         guard let shaftIndex = strokes.indices.max(by: { lhs, rhs in
             pathLength(strokes[lhs]) < pathLength(strokes[rhs])
         }) else {
@@ -126,34 +138,104 @@ enum ShapeRecognizer {
 
         let shaft = strokes[shaftIndex]
         guard let start = shaft.first, let end = shaft.last else { return nil }
-        let length = distance(start, end)
+        let chord = distance(start, end)
         let shaftLength = pathLength(shaft)
-        guard length > 0.08, shaftLength > 0, length / shaftLength > 0.8 else {
+        guard chord > 0.06, shaftLength > 0, chord / shaftLength > 0.72 else {
             return nil
         }
 
-        let otherPoints = strokes.enumerated()
+        let wings = strokes.enumerated()
             .filter { $0.offset != shaftIndex }
-            .flatMap { $0.element }
-        guard !otherPoints.isEmpty else { return nil }
+            .map(\.element)
+        guard !wings.isEmpty else { return nil }
 
-        let nearStart = fraction(of: otherPoints, near: start, within: length * 0.5)
-        let nearEnd = fraction(of: otherPoints, near: end, within: length * 0.5)
+        let startScore = arrowHeadScore(wings: wings, tip: start, tail: end, shaftChord: chord)
+        let endScore = arrowHeadScore(wings: wings, tip: end, tail: start, shaftChord: chord)
 
         let tip: CGPoint
         let tail: CGPoint
-        if nearStart > 0.8 && nearStart - nearEnd > 0.25 {
+        if startScore > 0.55 && startScore >= endScore + 0.12 {
             tip = start
             tail = end
-        } else if nearEnd > 0.8 && nearEnd - nearStart > 0.25 {
+        } else if endScore > 0.55 && endScore >= startScore + 0.12 {
             tip = end
             tail = start
         } else {
             return nil
         }
 
-        let headRadius = otherPoints.map { distance($0, tip) }.max() ?? (length * 0.2)
-        let headLength = max(length * 0.06, min(headRadius, length * 0.35))
+        return makeArrow(tail: tail, tip: tip, wingPoints: wings.flatMap { $0 })
+    }
+
+    private static func arrowHeadScore(
+        wings: [[CGPoint]],
+        tip: CGPoint,
+        tail: CGPoint,
+        shaftChord: CGFloat
+    ) -> CGFloat {
+        let attachRadius = max(0.045, shaftChord * 0.28)
+        var attached = 0
+        var awayFromTail = 0
+
+        for wing in wings {
+            guard let first = wing.first, let last = wing.last else { continue }
+            let nearTip = min(distance(first, tip), distance(last, tip))
+            let nearTail = min(distance(first, tail), distance(last, tail))
+            if nearTip <= attachRadius && nearTip + 0.01 < nearTail {
+                attached += 1
+            }
+            let centroid = centroid(of: wing)
+            if distance(centroid, tip) < distance(centroid, tail) {
+                awayFromTail += 1
+            }
+        }
+
+        guard attached > 0 else { return 0 }
+        let attachRatio = CGFloat(attached) / CGFloat(wings.count)
+        let sideRatio = CGFloat(awayFromTail) / CGFloat(wings.count)
+        return attachRatio * 0.7 + sideRatio * 0.3
+    }
+
+    private static func recognizeSingleStrokeArrow(_ stroke: [CGPoint]) -> ShapeRecognitionResult? {
+        let sampled = resample(stroke, count: 36)
+        guard sampled.count >= 12 else { return nil }
+        let length = pathLength(sampled)
+        guard length > 0.12 else { return nil }
+
+        let headingChanges = headingChangeIndices(sampled, minAngle: .pi / 5)
+        guard headingChanges.count >= 1 else { return nil }
+
+        // A one-stroke arrow usually runs along the shaft, then turns back for a wing.
+        let candidateTips = [sampled.count - 1] + headingChanges
+        for tipIndex in candidateTips {
+            guard tipIndex > 6, tipIndex < sampled.count - 2 else { continue }
+            let shaft = Array(sampled[0...tipIndex])
+            let head = Array(sampled[tipIndex...])
+            guard pathLength(shaft) > length * 0.45 else { continue }
+            guard straightness(shaft) > 0.78 else { continue }
+            guard pathLength(head) > length * 0.12 else { continue }
+            guard pathLength(head) < pathLength(shaft) * 0.85 else { continue }
+
+            let tip = sampled[tipIndex]
+            let tail = sampled[0]
+            let back = normalizedVector(from: tip, to: tail)
+            let headVector = normalizedVector(from: tip, to: sampled[sampled.count - 1])
+            let alignment = back.x * headVector.x + back.y * headVector.y
+            guard alignment > 0.15 else { continue }
+
+            return makeArrow(tail: tail, tip: tip, wingPoints: head)
+        }
+        return nil
+    }
+
+    private static func makeArrow(
+        tail: CGPoint,
+        tip: CGPoint,
+        wingPoints: [CGPoint]
+    ) -> ShapeRecognitionResult {
+        let length = max(distance(tail, tip), 0.04)
+        let headRadius = wingPoints.map { distance($0, tip) }.max() ?? (length * 0.2)
+        let headLength = max(length * 0.08, min(headRadius, length * 0.38))
         let back = normalizedVector(from: tip, to: tail)
         let left = rotate(back, by: .pi / 6)
         let right = rotate(back, by: -.pi / 6)
@@ -183,12 +265,12 @@ enum ShapeRecognizer {
             return nil
         }
 
-        guard straightness(first) > 0.85, straightness(second) > 0.85 else {
+        guard straightness(first) > 0.78, straightness(second) > 0.78 else {
             return nil
         }
         guard let intersection = segmentIntersection(a1, b1, a2, b2),
-              intersection.t > 0.1, intersection.t < 0.9,
-              intersection.u > 0.1, intersection.u < 0.9 else {
+              intersection.t > 0.08, intersection.t < 0.92,
+              intersection.u > 0.08, intersection.u < 0.92 else {
             return nil
         }
 
@@ -196,9 +278,9 @@ enum ShapeRecognizer {
         let angle2 = lineAngle(a2, b2)
         let difference = abs(angle1 - angle2)
         let acuteAngle = min(difference, .pi - difference)
-        guard acuteAngle > .pi / 4 else { return nil }
+        guard acuteAngle > .pi / 5 else { return nil }
 
-        let plus = distanceToAxis(angle1) < .pi / 9 && distanceToAxis(angle2) < .pi / 9
+        let plus = distanceToAxis(angle1) < .pi / 8 && distanceToAxis(angle2) < .pi / 8
         return result(plus ? .plus : .cross, in: overall)
     }
 
@@ -207,7 +289,7 @@ enum ShapeRecognizer {
         let length = pathLength(stroke)
         guard length > 0.02 else { return nil }
         let chord = distance(first, last)
-        guard chord > 0.02, chord / length > 0.95 else { return nil }
+        guard chord > 0.02, chord / length > 0.88 else { return nil }
         return ShapeRecognitionResult(kind: .line, strokes: [[first, last]])
     }
 
@@ -377,6 +459,27 @@ enum ShapeRecognizer {
         return result
     }
 
+    private static func headingChangeIndices(
+        _ stroke: [CGPoint],
+        minAngle: CGFloat
+    ) -> [Int] {
+        guard stroke.count >= 5 else { return [] }
+        var indices: [Int] = []
+        for index in 2..<(stroke.count - 2) {
+            let first = normalizedVector(from: stroke[index - 2], to: stroke[index])
+            let second = normalizedVector(from: stroke[index], to: stroke[index + 2])
+            let dot = max(-1, min(1, first.x * second.x + first.y * second.y))
+            let angle = acos(dot)
+            if angle >= minAngle {
+                if let last = indices.last, index - last < 3 {
+                    continue
+                }
+                indices.append(index)
+            }
+        }
+        return indices
+    }
+
     private static func isDot(_ stroke: [CGPoint], scale: CGFloat) -> Bool {
         let rect = boundingRect(of: [stroke])
         let size = max(rect.width, rect.height)
@@ -433,16 +536,15 @@ enum ShapeRecognizer {
         )
     }
 
-    private static func fraction(
-        of points: [CGPoint],
-        near target: CGPoint,
-        within radius: CGFloat
-    ) -> CGFloat {
-        guard !points.isEmpty else { return 0 }
-        let closeCount = points.reduce(0) { count, point in
-            count + (distance(point, target) <= radius ? 1 : 0)
+    private static func centroid(of stroke: [CGPoint]) -> CGPoint {
+        guard !stroke.isEmpty else { return .zero }
+        let sum = stroke.reduce(CGPoint.zero) { partial, point in
+            CGPoint(x: partial.x + point.x, y: partial.y + point.y)
         }
-        return CGFloat(closeCount) / CGFloat(points.count)
+        return CGPoint(
+            x: sum.x / CGFloat(stroke.count),
+            y: sum.y / CGFloat(stroke.count)
+        )
     }
 
     private static func lineAngle(_ a: CGPoint, _ b: CGPoint) -> CGFloat {

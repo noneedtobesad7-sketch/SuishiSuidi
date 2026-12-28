@@ -16,35 +16,14 @@ struct AnnotationInputView: View {
         GeometryReader { geometry in
             ZStack {
                 Canvas { context, size in
-                    var path = Path()
                     let strokes = pendingStrokes + (activeStroke.isEmpty ? [] : [activeStroke])
-                    for stroke in strokes where !stroke.isEmpty {
-                        path.move(
-                            to: CGPoint(
-                                x: stroke[0].x * size.width,
-                                y: stroke[0].y * size.height
-                            )
-                        )
-                        for point in stroke.dropFirst() {
-                            path.addLine(
-                                to: CGPoint(
-                                    x: point.x * size.width,
-                                    y: point.y * size.height
-                                )
-                            )
-                        }
-                    }
-                    context.stroke(
-                        path,
-                        with: .color(.white),
-                        style: StrokeStyle(
-                            lineWidth: max(
-                                2,
-                                size.width * LayoutMetrics.annotationLineWidth
-                            ),
-                            lineCap: .round,
-                            lineJoin: .round
-                        )
+                    BrushStroke.draw(
+                        strokes: strokes,
+                        lineWidth: LayoutMetrics.annotationLineWidth,
+                        color: .white,
+                        in: &context,
+                        size: size,
+                        paintStyle: true
                     )
 
                     if let rect = textRect {
@@ -56,12 +35,12 @@ struct AnnotationInputView: View {
                         )
                         context.stroke(
                             Path(roundedRect: displayRect, cornerRadius: 4),
-                            with: .color(.white.opacity(0.8)),
-                            style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                            with: .color(.white.opacity(0.85)),
+                            style: StrokeStyle(lineWidth: 2, dash: [6, 4])
                         )
                     }
                 }
-                .shadow(color: .black.opacity(0.5), radius: 1.5, x: 0, y: 1)
+                .shadow(color: .black.opacity(0.45), radius: 1.2, x: 0, y: 1)
                 .allowsHitTesting(false)
 
                 Color.clear
@@ -151,7 +130,7 @@ struct AnnotationInputView: View {
         let token = UUID()
         groupToken = token
         recognitionTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 750_000_000)
+            try? await Task.sleep(nanoseconds: 1_150_000_000)
             guard !Task.isCancelled else { return }
             guard groupToken == token else { return }
             let group = pendingStrokes

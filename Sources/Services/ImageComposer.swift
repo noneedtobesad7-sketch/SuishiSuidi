@@ -6,6 +6,7 @@ enum ImageComposer {
         image: UIImage,
         timeText: String,
         locationText: String,
+        coordinateText: String = "",
         annotations: [Annotation]
     ) -> UIImage {
         let base = ImageUtilities.normalized(image)
@@ -21,7 +22,8 @@ enum ImageComposer {
                 context: context.cgContext,
                 size: size,
                 timeText: timeText,
-                locationText: locationText
+                locationText: locationText,
+                coordinateText: coordinateText
             )
             drawAnnotations(
                 context: context.cgContext,
@@ -35,7 +37,8 @@ enum ImageComposer {
         context: CGContext,
         size: CGSize,
         timeText: String,
-        locationText: String
+        locationText: String,
+        coordinateText: String
     ) {
         let width = size.width
         let padding = width * LayoutMetrics.watermarkPaddingRatio
@@ -53,6 +56,12 @@ enum ImageComposer {
             weight: .regular,
             maxWidth: maxWidth
         )
+        let coordinateFont = TextFitter.fitSingleLineFont(
+            text: coordinateText,
+            baseSize: width * LayoutMetrics.watermarkCoordinateFontRatio,
+            weight: .regular,
+            maxWidth: maxWidth
+        )
 
         let timeAttrs: [NSAttributedString.Key: Any] = [
             .font: timeFont,
@@ -62,11 +71,24 @@ enum ImageComposer {
             .font: locationFont,
             .foregroundColor: UIColor.white
         ]
+        let coordinateAttrs: [NSAttributedString.Key: Any] = [
+            .font: coordinateFont,
+            .foregroundColor: UIColor.white
+        ]
         let timeHeight = (timeText as NSString).size(withAttributes: timeAttrs).height
         let locationHeight = locationText.isEmpty
             ? 0
             : (locationText as NSString).size(withAttributes: locationAttrs).height
-        let totalHeight = timeHeight + (locationText.isEmpty ? 0 : spacing + locationHeight)
+        let coordinateHeight = coordinateText.isEmpty
+            ? 0
+            : (coordinateText as NSString).size(withAttributes: coordinateAttrs).height
+        var totalHeight = timeHeight
+        if !locationText.isEmpty {
+            totalHeight += spacing + locationHeight
+        }
+        if !coordinateText.isEmpty {
+            totalHeight += spacing + coordinateHeight
+        }
 
         var y = size.height - padding - totalHeight
         context.saveGState()
@@ -86,6 +108,14 @@ enum ImageComposer {
             (locationText as NSString).draw(
                 in: CGRect(x: padding, y: y, width: maxWidth, height: locationHeight),
                 withAttributes: locationAttrs
+            )
+            y += locationHeight
+        }
+        if !coordinateText.isEmpty {
+            y += spacing
+            (coordinateText as NSString).draw(
+                in: CGRect(x: padding, y: y, width: maxWidth, height: coordinateHeight),
+                withAttributes: coordinateAttrs
             )
         }
         context.restoreGState()
@@ -114,18 +144,22 @@ enum ImageComposer {
         for annotation in annotations {
             switch annotation.body {
             case .shape(let shape):
-                stroke(
+                BrushStroke.drawUIKit(
                     strokes: shape.strokes,
-                    lineWidth: shape.lineWidth * width,
+                    lineWidth: shape.lineWidth,
+                    color: .white,
                     context: context,
-                    size: size
+                    size: size,
+                    paintStyle: false
                 )
             case .ink(let ink):
-                stroke(
+                BrushStroke.drawUIKit(
                     strokes: ink.strokes,
-                    lineWidth: ink.lineWidth * width,
+                    lineWidth: ink.lineWidth,
+                    color: .white,
                     context: context,
-                    size: size
+                    size: size,
+                    paintStyle: true
                 )
             case .text:
                 break
@@ -143,26 +177,6 @@ enum ImageComposer {
                 shadowBlur: shadowBlur
             )
         }
-    }
-
-    private static func stroke(
-        strokes: [[CGPoint]],
-        lineWidth: CGFloat,
-        context: CGContext,
-        size: CGSize
-    ) {
-        guard lineWidth > 0 else { return }
-        context.setLineWidth(max(1, lineWidth))
-        context.beginPath()
-        for stroke in strokes where !stroke.isEmpty {
-            var iterator = stroke.makeIterator()
-            guard let first = iterator.next() else { continue }
-            context.move(to: point(first, size: size))
-            while let next = iterator.next() {
-                context.addLine(to: point(next, size: size))
-            }
-        }
-        context.strokePath()
     }
 
     private static func drawText(
@@ -213,9 +227,5 @@ enum ImageComposer {
             context: nil
         )
         context.restoreGState()
-    }
-
-    private static func point(_ point: CGPoint, size: CGSize) -> CGPoint {
-        CGPoint(x: point.x * size.width, y: point.y * size.height)
     }
 }

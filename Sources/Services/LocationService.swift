@@ -4,6 +4,7 @@ import Combine
 
 final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var placeName: String = "定位中…"
+    @Published var coordinate: GeoCoordinate?
     @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
 
     private let manager = CLLocationManager()
@@ -29,6 +30,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             manager.startUpdatingLocation()
         case .denied, .restricted:
             placeName = "未授权定位"
+            coordinate = nil
         @unknown default:
             break
         }
@@ -47,6 +49,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             manager.startUpdatingLocation()
         case .denied, .restricted:
             placeName = "未授权定位"
+            coordinate = nil
         @unknown default:
             break
         }
@@ -54,6 +57,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last, location.horizontalAccuracy >= 0 else { return }
+        coordinate = GeoCoordinate(location.coordinate)
         if let lastGeocodedLocation,
            location.distance(from: lastGeocodedLocation) < 25,
            Date().timeIntervalSince(lastGeocodeTime) < 60 {
@@ -84,12 +88,14 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
                 if let placemark = placemarks?.first {
                     self.placeName = Self.displayName(for: placemark)
                     self.lastGeocodedLocation = location
+                    self.coordinate = GeoCoordinate(location.coordinate)
                 } else if self.placeName == "定位中…" || self.placeName == "定位失败" {
                     self.placeName = String(
                         format: "%.4f, %.4f",
                         location.coordinate.latitude,
                         location.coordinate.longitude
                     )
+                    self.coordinate = GeoCoordinate(location.coordinate)
                 }
                 self.isGeocoding = false
                 if self.pendingLocation != nil {
@@ -99,7 +105,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         }
     }
 
-    private static func displayName(for placemark: CLPlacemark) -> String {
+    static func displayName(for placemark: CLPlacemark) -> String {
         if let name = placemark.name, !name.isEmpty {
             return name
         }

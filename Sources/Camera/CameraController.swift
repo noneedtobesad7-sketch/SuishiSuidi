@@ -33,6 +33,9 @@ final class CameraController: NSObject, ObservableObject {
     @Published var position: AVCaptureDevice.Position = .back
     @Published var flashMode: AVCaptureDevice.FlashMode = .off
     @Published var zoomFactor: CGFloat = 1.0
+    @Published var exposureBias: Float = 0
+    @Published var minExposureBias: Float = -2
+    @Published var maxExposureBias: Float = 2
 
     let session = AVCaptureSession()
     let maxZoomFactor: CGFloat = 3.0
@@ -120,19 +123,16 @@ final class CameraController: NSObject, ObservableObject {
                    connection.isVideoRotationAngleSupported(90) {
                     connection.videoRotationAngle = 90
                 }
-                do {
-                    try newDevice.lockForConfiguration()
-                    newDevice.videoZoomFactor = 1.0
-                    newDevice.unlockForConfiguration()
-                } catch {
-                    // Zoom reset is best-effort.
-                }
+                self.resetDeviceControls(newDevice)
                 self.session.commitConfiguration()
                 self.configurePhotoConnection()
                 DispatchQueue.main.async {
                     self.position = newPosition
                     self.flashMode = .off
                     self.zoomFactor = 1.0
+                    self.exposureBias = 0
+                    self.minExposureBias = newDevice.minExposureTargetBias
+                    self.maxExposureBias = newDevice.maxExposureTargetBias
                 }
             } else {
                 self.session.addInput(oldInput)
@@ -156,6 +156,57 @@ final class CameraController: NSObject, ObservableObject {
             }
             DispatchQueue.main.async {
                 self.zoomFactor = clamped
+            }
+        }
+    }
+
+    func focusAndExpose(at devicePoint: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoInput?.device else { return }
+            let point = CGPoint(
+                x: min(max(devicePoint.x, 0), 1),
+                y: min(max(devicePoint.y, 0), 1)
+            )
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = point
+                    if device.isFocusModeSupported(.autoFocus) {
+                        device.focusMode = .autoFocus
+                    } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    }
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = point
+                    if device.isExposureModeSupported(.autoExpose) {
+                        device.exposureMode = .autoExpose
+                    } else if device.isExposureModeSupported(.continuousAutoExposure) {
+                        device.exposureMode = .continuousAutoExposure
+                    }
+                }
+                device.unlockForConfiguration()
+            } catch {
+                return
+            }
+        }
+    }
+
+    func setExposureBias(_ bias: Float) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoInput?.device else { return }
+            let clamped = min(max(bias, device.minExposureTargetBias), device.maxExposureTargetBias)
+            do {
+                try device.lockForConfiguration()
+                device.setExposureTargetBias(clamped, completionHandler: nil)
+                device.unlockForConfiguration()
+            } catch {
+                return
+            }
+            DispatchQueue.main.async {
+                self.exposureBias = clamped
+                self.minExposureBias = device.minExposureTargetBias
+                self.maxExposureBias = device.maxExposureTargetBias
             }
         }
     }
@@ -242,13 +293,7 @@ final class CameraController: NSObject, ObservableObject {
             connection.videoRotationAngle = 90
         }
 
-        do {
-            try input.device.lockForConfiguration()
-            input.device.videoZoomFactor = 1.0
-            input.device.unlockForConfiguration()
-        } catch {
-            // The zoom default is good enough if this fails.
-        }
+        resetDeviceControls(input.device)
 
         session.commitConfiguration()
         isConfigured = true
@@ -258,6 +303,11 @@ final class CameraController: NSObject, ObservableObject {
             self.position = self.currentPosition
             self.flashMode = .off
             self.zoomFactor = 1.0
+            self.exposureBias = 0
+            if let device = self.videoInput?.device {
+                self.minExposureBias = device.minExposureTargetBias
+                self.maxExposureBias = device.maxExposureTargetBias
+            }
         }
     }
 
@@ -276,6 +326,23 @@ final class CameraController: NSObject, ObservableObject {
         guard let connection = photoOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
+        }
+    }
+
+    private func resetDeviceControls(_ device: AVCaptureDevice) {
+        do {
+            try device.lockForConfiguration()
+            device.videoZoomFactor = 1.0
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            device.setExposureTargetBias(0, completionHandler: nil)
+            device.unlockForConfiguration()
+        } catch {
+            // Defaults are good enough if this fails.
         }
     }
 }
