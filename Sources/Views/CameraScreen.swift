@@ -18,10 +18,10 @@ struct CameraScreen: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var focusPoint: CGPoint?
     @State private var focusVisible = false
-    @State private var shutterPressed = false
     @State private var lastHapticEV: Float = 0
     @State private var showPreciseLocationPrompt = false
     @State private var showExposureSlider = false
+    @StateObject private var sunLighting = SunLightingController()
     @Namespace private var glassNamespace
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -54,10 +54,12 @@ struct CameraScreen: View {
         .onAppear {
             location.start()
             camera.start()
+            sunLighting.start(location: location)
             zoomBase = camera.zoomFactor
         }
         .onDisappear {
             camera.stop()
+            sunLighting.stop()
         }
         .onChange(of: camera.position) { _, _ in
             zoomBase = 1
@@ -67,8 +69,10 @@ struct CameraScreen: View {
             if newPhase == .active {
                 location.start()
                 camera.start()
+                sunLighting.start(location: location)
             } else if newPhase == .background {
                 camera.stop()
+                sunLighting.stop()
             }
         }
         .onChange(of: pickerItem) { _, newItem in
@@ -79,6 +83,9 @@ struct CameraScreen: View {
             if isPrecise {
                 showPreciseLocationPrompt = false
             }
+        }
+        .onChange(of: location.coordinate) { _, _ in
+            sunLighting.refreshSolar(location: location)
         }
         .confirmationDialog(
             "精确位置未开启",
@@ -278,34 +285,12 @@ struct CameraScreen: View {
 
             Spacer()
 
-            Button(action: onCapture) {
-                ZStack {
-                    Circle()
-                        .stroke(.white, lineWidth: 4)
-                        .frame(width: 76, height: 76)
-                    Circle()
-                        .fill(.white)
-                        .frame(width: 62, height: 62)
-                        .scaleEffect(shutterPressed ? 0.9 : 1)
-                }
-            }
-            .buttonStyle(.plain)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        withAnimation(.easeOut(duration: 0.08)) {
-                            shutterPressed = true
-                        }
-                    }
-                    .onEnded { _ in
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            shutterPressed = false
-                        }
-                    }
+            GlassBeadShutter(
+                session: camera.session,
+                light: sunLighting.state,
+                enabled: camera.isReady && !camera.isCapturing,
+                action: onCapture
             )
-            .disabled(!camera.isReady || camera.isCapturing)
-            .opacity((camera.isReady && !camera.isCapturing) ? 1 : 0.5)
-            .accessibilityLabel("拍照")
 
             Spacer()
 
@@ -410,6 +395,17 @@ struct CameraScreen: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
+        .overlay {
+            Circle()
+                .fill(sunLighting.state.color.opacity(0.16 * sunLighting.state.intensity))
+                .frame(width: 18, height: 18)
+                .blur(radius: 5)
+                .offset(
+                    x: sunLighting.state.lightX * 10,
+                    y: sunLighting.state.lightY * 10
+                )
+                .allowsHitTesting(false)
+        }
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
     }
