@@ -19,6 +19,7 @@ final class EditorState: ObservableObject {
     @Published var capturedAt: Date = Date()
     @Published var capturedLocation: String = ""
     @Published var capturedCoordinate: GeoCoordinate?
+    @Published var capturedCoordinatesAreApproximate = false
     @Published var timeFormat: TimeWatermarkFormat = .dateTimeSeconds
     @Published var showCoordinates = true
     @Published var isSaving = false
@@ -38,13 +39,15 @@ final class EditorState: ObservableObject {
         image: UIImage,
         capturedAt: Date,
         capturedLocation: String,
-        capturedCoordinate: GeoCoordinate?
+        capturedCoordinate: GeoCoordinate?,
+        capturedCoordinatesAreApproximate: Bool = false
     ) {
         capturedImage = ImageUtilities.normalized(image)
         lastThumbnail = capturedImage
         self.capturedAt = capturedAt
         self.capturedLocation = capturedLocation
         self.capturedCoordinate = capturedCoordinate
+        self.capturedCoordinatesAreApproximate = capturedCoordinatesAreApproximate
         annotations = []
         undoStack = []
         redoStack = []
@@ -157,6 +160,12 @@ final class EditorState: ObservableObject {
 
     func displayedCoordinate(fallback: GeoCoordinate?) -> GeoCoordinate? {
         coordinateOverride ?? (mode == .review ? capturedCoordinate : fallback)
+    }
+
+    func displayedCoordinatesAreApproximate(liveApproximate: Bool) -> Bool {
+        if coordinateOverride != nil { return false }
+        if mode == .review { return capturedCoordinatesAreApproximate }
+        return liveApproximate
     }
 
     func showToast(_ message: String) {

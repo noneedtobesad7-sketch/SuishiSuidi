@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum WatermarkEditorFocus {
     case all
@@ -14,6 +15,8 @@ struct WatermarkEditorView: View {
     let baselineCoordinate: GeoCoordinate?
     var liveCoordinate: GeoCoordinate? = nil
     var isReducedAccuracy: Bool = false
+    var coordinatesAreApproximate: Bool = false
+    var onRequestPreciseLocation: (() -> Void)? = nil
     var focus: WatermarkEditorFocus = .all
 
     @State private var timeText: String
@@ -25,6 +28,9 @@ struct WatermarkEditorView: View {
     @State private var coordinateMatchMessage: String?
     @State private var geocodeTask: Task<Void, Never>?
     @State private var suppressAddressGeocode = false
+    @State private var showPreciseLocationPrompt = false
+    @State private var draftCoordinatesAreApproximate = false
+    @Environment(\.openURL) private var openURL
 
     init(
         editor: EditorState,
@@ -33,6 +39,8 @@ struct WatermarkEditorView: View {
         baselineCoordinate: GeoCoordinate?,
         liveCoordinate: GeoCoordinate? = nil,
         isReducedAccuracy: Bool = false,
+        coordinatesAreApproximate: Bool = false,
+        onRequestPreciseLocation: (() -> Void)? = nil,
         focus: WatermarkEditorFocus = .all
     ) {
         _editor = ObservedObject(wrappedValue: editor)
@@ -41,6 +49,8 @@ struct WatermarkEditorView: View {
         self.baselineCoordinate = baselineCoordinate
         self.liveCoordinate = liveCoordinate
         self.isReducedAccuracy = isReducedAccuracy
+        self.coordinatesAreApproximate = coordinatesAreApproximate
+        self.onRequestPreciseLocation = onRequestPreciseLocation
         self.focus = focus
         let currentDate = editor.timeOverride ?? baselineDate
         _timeDraft = State(initialValue: currentDate)
@@ -52,6 +62,9 @@ struct WatermarkEditorView: View {
         )
         _coordinateDraft = State(
             initialValue: editor.coordinateOverride ?? baselineCoordinate
+        )
+        _draftCoordinatesAreApproximate = State(
+            initialValue: editor.coordinateOverride == nil && coordinatesAreApproximate
         )
     }
 
@@ -71,6 +84,7 @@ struct WatermarkEditorView: View {
                         suppressAddressGeocode = true
                         locationDraft = baselineLocation
                         coordinateDraft = baselineCoordinate
+                        draftCoordinatesAreApproximate = coordinatesAreApproximate
                         parseError = nil
                         coordinateMatchMessage = nil
                     }
@@ -88,6 +102,23 @@ struct WatermarkEditorView: View {
             }
             .onDisappear {
                 geocodeTask?.cancel()
+            }
+            .confirmationDialog(
+                "精确位置未开启",
+                isPresented: $showPreciseLocationPrompt,
+                titleVisibility: .visible
+            ) {
+                Button("临时开启精确位置") {
+                    onRequestPreciseLocation?()
+                }
+                Button("打开设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("未开启时，当前定位只显示到区/县。手动输入或地图选点仍会显示完整地址。")
             }
         }
     }
@@ -174,13 +205,23 @@ struct WatermarkEditorView: View {
             }
 
             if let coordinateDraft {
-                Text("将写入水印的经纬度：\(WatermarkFormatter.coordinateString(coordinateDraft))")
+                Text(
+                    "将写入水印的经纬度：\(WatermarkFormatter.coordinateString(coordinateDraft, approximate: draftCoordinatesAreApproximate))"
+                )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
                 Text("当前还没有可用经纬度")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+
+            if isReducedAccuracy {
+                Button("精确位置未开启") {
+                    onRequestPreciseLocation?()
+                    showPreciseLocationPrompt = true
+                }
+                .font(.footnote)
             }
 
             LocationPickerView(
@@ -192,6 +233,12 @@ struct WatermarkEditorView: View {
                 onResolvedPlace: {
                     suppressAddressGeocode = true
                     coordinateMatchMessage = nil
+                    draftCoordinatesAreApproximate = false
+                },
+                onUsedCurrentLocation: {
+                    suppressAddressGeocode = true
+                    coordinateMatchMessage = nil
+                    draftCoordinatesAreApproximate = isReducedAccuracy
                 }
             )
 
@@ -229,6 +276,7 @@ struct WatermarkEditorView: View {
         isMatchingCoordinate = false
         if let matched {
             coordinateDraft = matched
+            draftCoordinatesAreApproximate = false
             coordinateMatchMessage = "已按地址更新经纬度"
         } else {
             coordinateMatchMessage = "没有匹配到经纬度，可改用地图选点"

@@ -9,6 +9,7 @@ struct LocationPickerView: View {
     var liveCoordinate: GeoCoordinate?
     var isReducedAccuracy: Bool = false
     var onResolvedPlace: (() -> Void)?
+    var onUsedCurrentLocation: (() -> Void)?
 
     @State private var query = ""
     @State private var results: [PlaceSearchResult] = []
@@ -53,7 +54,7 @@ struct LocationPickerView: View {
                     .foregroundStyle(.secondary)
             }
             if isReducedAccuracy {
-                Text("系统精确位置已关闭，定位可能会偏差较大。")
+                Text("精确位置未开启。当前位置只显示到区/县；搜索或点地图选点会显示完整地址。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -185,7 +186,17 @@ struct LocationPickerView: View {
 
     private func useCurrentLocation() async {
         guard let current = liveCoordinate ?? fallbackCoordinate else { return }
-        await pick(coordinate: current)
+        isResolvingPlace = true
+        defer { isResolvingPlace = false }
+
+        selectedCoordinate = current
+        coordinate = current
+        cameraPosition = region(for: current)
+        onUsedCurrentLocation?()
+        locationText = await LocationService.displayName(
+            forCoordinate: current,
+            administrativeOnly: isReducedAccuracy
+        )
     }
 
     private func syncSelection(_ value: GeoCoordinate?, recenter: Bool) {

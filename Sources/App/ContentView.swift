@@ -73,8 +73,14 @@ struct ContentView: View {
                 baselineDate: baselineDate,
                 baselineLocation: baselineLocation,
                 baselineCoordinate: baselineCoordinate,
-                liveCoordinate: location.coordinate,
+                liveCoordinate: location.displayedCoordinate ?? location.coordinate,
                 isReducedAccuracy: location.isReducedAccuracy,
+                coordinatesAreApproximate: editor.displayedCoordinatesAreApproximate(
+                    liveApproximate: location.coordinatesAreApproximate
+                ),
+                onRequestPreciseLocation: {
+                    location.requestTemporaryPreciseLocation()
+                },
                 focus: focus
             )
         }
@@ -104,7 +110,7 @@ struct ContentView: View {
         } else {
             baselineDate = Date()
             baselineLocation = location.placeName
-            baselineCoordinate = location.coordinate
+            baselineCoordinate = location.displayedCoordinate ?? location.coordinate
         }
         editorFocus = focus
     }
@@ -112,15 +118,20 @@ struct ContentView: View {
     private func capture() {
         Task { @MainActor in
             let captureDate = Date()
-            let capturedLocation = location.placeName
-            let capturedCoordinate = location.coordinate
+            let capturedLocation = editor.displayedLocation(fallback: location.placeName)
+            let capturedCoordinate = editor.displayedCoordinate(
+                fallback: location.displayedCoordinate ?? location.coordinate
+            )
+            let capturedApproximate = editor.coordinateOverride == nil
+                && location.coordinatesAreApproximate
             do {
                 let image = try await camera.capturePhoto()
                 editor.enterReview(
                     image: image,
                     capturedAt: captureDate,
                     capturedLocation: capturedLocation,
-                    capturedCoordinate: capturedCoordinate
+                    capturedCoordinate: capturedCoordinate,
+                    capturedCoordinatesAreApproximate: capturedApproximate
                 )
             } catch {
                 editor.saveError = "拍照失败：\(error.localizedDescription)"
@@ -132,8 +143,12 @@ struct ContentView: View {
         editor.enterReview(
             image: image,
             capturedAt: Date(),
-            capturedLocation: location.placeName,
-            capturedCoordinate: location.coordinate
+            capturedLocation: editor.displayedLocation(fallback: location.placeName),
+            capturedCoordinate: editor.displayedCoordinate(
+                fallback: location.displayedCoordinate ?? location.coordinate
+            ),
+            capturedCoordinatesAreApproximate: editor.coordinateOverride == nil
+                && location.coordinatesAreApproximate
         )
     }
 
@@ -147,7 +162,8 @@ struct ContentView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let coordinateText = editor.showCoordinates
             ? WatermarkFormatter.coordinateString(
-                editor.coordinateOverride ?? editor.capturedCoordinate
+                editor.coordinateOverride ?? editor.capturedCoordinate,
+                approximate: editor.displayedCoordinatesAreApproximate(liveApproximate: false)
             )
             : ""
         let annotations = editor.annotations

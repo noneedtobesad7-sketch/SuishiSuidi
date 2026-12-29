@@ -20,6 +20,7 @@ struct CameraScreen: View {
     @State private var focusVisible = false
     @State private var shutterPressed = false
     @State private var lastHapticEV: Float = 0
+    @State private var showPreciseLocationPrompt = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
@@ -61,6 +62,28 @@ struct CameraScreen: View {
             guard let newItem else { return }
             Task { await importPhoto(newItem) }
         }
+        .onChange(of: location.isPreciseLocation) { _, isPrecise in
+            if isPrecise {
+                showPreciseLocationPrompt = false
+            }
+        }
+        .confirmationDialog(
+            "精确位置未开启",
+            isPresented: $showPreciseLocationPrompt,
+            titleVisibility: .visible
+        ) {
+            Button("临时开启精确位置") {
+                location.requestTemporaryPreciseLocation()
+            }
+            Button("打开设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("未开启时，地点只显示到区/县，经纬度约为 1 公里精度。可临时开启精确位置，或到系统设置里打开。")
+        }
     }
 
     private var galleryPlaque: some View {
@@ -79,10 +102,18 @@ struct CameraScreen: View {
             }
 
             if location.isReducedAccuracy {
-                Text("精确位置已关闭，地点可能不够准")
-                    .font(.caption2)
-                    .foregroundStyle(GalleryTheme.stone.opacity(0.9))
-                    .frame(maxWidth: .infinity)
+                Button {
+                    presentPreciseLocationPrompt()
+                } label: {
+                    Text("精确位置未开启")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(GalleryTheme.ivory.opacity(0.92))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(GalleryTheme.walnut.opacity(0.85), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("临时开启精确位置，或前往设置")
             }
         }
         .padding(.horizontal, 10)
@@ -146,11 +177,17 @@ struct CameraScreen: View {
                     locationText: editor.displayedLocation(fallback: location.placeName),
                     coordinateText: editor.showCoordinates
                         ? WatermarkFormatter.coordinateString(
-                            editor.displayedCoordinate(fallback: location.coordinate)
+                            editor.displayedCoordinate(fallback: location.displayedCoordinate),
+                            approximate: editor.displayedCoordinatesAreApproximate(
+                                liveApproximate: location.coordinatesAreApproximate
+                            )
                         )
                         : "",
+                    showsPreciseLocationHint: location.isReducedAccuracy
+                        && editor.locationOverride == nil,
                     onTapTime: onEditTime,
-                    onTapLocation: onEditLocation
+                    onTapLocation: onEditLocation,
+                    onTapPreciseLocationHint: presentPreciseLocationPrompt
                 )
             }
 
@@ -430,6 +467,11 @@ struct CameraScreen: View {
     private func hideFocus() {
         focusPoint = nil
         focusVisible = false
+    }
+
+    private func presentPreciseLocationPrompt() {
+        location.requestTemporaryPreciseLocation()
+        showPreciseLocationPrompt = true
     }
 
     private func importPhoto(_ item: PhotosPickerItem) async {

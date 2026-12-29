@@ -147,7 +147,10 @@ struct ReviewScreen: View {
                 locationText: displayedLocation,
                 coordinateText: editor.showCoordinates
                     ? WatermarkFormatter.coordinateString(
-                        editor.displayedCoordinate(fallback: editor.capturedCoordinate)
+                        editor.displayedCoordinate(fallback: editor.capturedCoordinate),
+                        approximate: editor.displayedCoordinatesAreApproximate(
+                            liveApproximate: false
+                        )
                     )
                     : "",
                 onTapTime: onEditTime,
