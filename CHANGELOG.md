@@ -21,7 +21,7 @@
 
 - 珠心能看见后面的实时取景。球面倒像用 SwiftUI 的透明玻璃、内圈压缩和反转高光来表现，没有再加第二路相机预览，也没有把着色器加在相机预览层上。
 - 这是未签名测试包，需要用 LiveContainer 或 SideStore 安装。
-- 这份安装包用 Xcode 27 和 iOS 27 SDK 构建。最低系统仍是 iOS 26.0，可在 iOS 27 设备上安装。
+- 这份安装包用 Xcode 27 和 iOS 27 SDK 构建。最低系统改回 iOS 27.0，因为手写识别用的 `PKStrokeRecognizer` 只在 iOS 27 可用。
 - 手写识别重新使用 iOS 27 的 `PKStrokeRecognizer`。
 
 ## v0.6.0-beta.3
