@@ -2,7 +2,6 @@ import Foundation
 import AVFoundation
 import UIKit
 import Combine
-import CoreMedia
 
 enum CameraError: LocalizedError {
     case notAuthorized
@@ -50,11 +49,6 @@ final class CameraController: NSObject, ObservableObject {
     @Published var exposureBias: Float = 0
     @Published var minExposureBias: Float = -2
     @Published var maxExposureBias: Float = 2
-    @Published var shutterText = "AUTO"
-    @Published var isoText = "AUTO"
-    @Published var wbText = "AUTO"
-    @Published var focusText = "AF"
-    @Published var meterText = "AVG"
 
     let session = AVCaptureSession()
 
@@ -213,9 +207,6 @@ final class CameraController: NSObject, ObservableObject {
                 return
             }
             self.focusLockedUntil = Date().addingTimeInterval(2.4)
-            DispatchQueue.main.async {
-                self.focusText = "LOCK"
-            }
         }
     }
 
@@ -238,7 +229,7 @@ final class CameraController: NSObject, ObservableObject {
         }
     }
 
-    func capturePhoto() async throws -> UIImage {
+    func capturePhotoData() async throws -> Data {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             throw CameraError.notAuthorized
         }
@@ -254,7 +245,7 @@ final class CameraController: NSObject, ObservableObject {
         if photoOutput.supportedFlashModes.contains(mode) {
             settings.flashMode = mode
         }
-        settings.photoQualityPrioritization = .quality
+        settings.photoQualityPrioritization = .balanced
 
         isCapturing = true
         return try await withCheckedThrowingContinuation { continuation in
@@ -301,7 +292,13 @@ final class CameraController: NSObject, ObservableObject {
             return
         }
         session.addOutput(photoOutput)
-        photoOutput.maxPhotoQualityPrioritization = .quality
+        photoOutput.maxPhotoQualityPrioritization = .balanced
+        if photoOutput.isResponsiveCaptureSupported {
+            photoOutput.isResponsiveCaptureEnabled = true
+        }
+        if photoOutput.isFastCapturePrioritizationSupported {
+            photoOutput.isFastCapturePrioritizationEnabled = true
+        }
 
         var input = makeInput(for: currentPosition)
         if input == nil {
@@ -406,7 +403,6 @@ final class CameraController: NSObject, ObservableObject {
             self.exposureBias = 0
             self.minExposureBias = device.minExposureTargetBias
             self.maxExposureBias = device.maxExposureTargetBias
-            self.focusText = "AF"
         }
     }
 
@@ -458,17 +454,6 @@ final class CameraController: NSObject, ObservableObject {
 
     private func refreshTelemetry() {
         guard let device = videoInput?.device else { return }
-        let shutter = Self.shutterString(from: device.exposureDuration)
-        let isoValue = device.iso
-        let iso = isoValue > 0 ? "\(Int(isoValue.rounded()))" : "AUTO"
-        let focus: String
-        if Date() < focusLockedUntil
-            || device.focusMode == .locked
-            || device.focusMode == .autoFocus {
-            focus = "LOCK"
-        } else {
-            focus = "AF"
-        }
         if Date() >= focusLockedUntil,
            device.focusMode == .autoFocus,
            device.isFocusModeSupported(.continuousAutoFocus) {
@@ -485,34 +470,18 @@ final class CameraController: NSObject, ObservableObject {
         }
         let display = displayZoom(fromDevice: device.videoZoomFactor, device: device)
         DispatchQueue.main.async {
-            self.shutterText = shutter
-            self.isoText = iso
-            self.wbText = "AUTO"
-            self.focusText = focus
-            self.meterText = "AVG"
-            self.zoomFactor = display
-        }
-    }
-
-    private static func shutterString(from duration: CMTime) -> String {
-        let seconds = CMTimeGetSeconds(duration)
-        guard seconds.isFinite, seconds > 0 else { return "AUTO" }
-        if seconds >= 1 {
-            if abs(seconds - seconds.rounded()) < 0.05 {
-                return "\(Int(seconds.rounded()))"
+            if abs(self.zoomFactor - display) > 0.01 {
+                self.zoomFactor = display
             }
-            return String(format: "%.1f", seconds)
         }
-        let reciprocal = Int((1.0 / seconds).rounded())
-        return reciprocal > 0 ? "1/\(reciprocal)" : "AUTO"
     }
 }
 
 private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
-    private let completion: (Result<UIImage, Error>) -> Void
+    private let completion: (Result<Data, Error>) -> Void
     private var completed = false
 
-    init(completion: @escaping (Result<UIImage, Error>) -> Void) {
+    init(completion: @escaping (Result<Data, Error>) -> Void) {
         self.completion = completion
     }
 
@@ -525,11 +494,11 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
             finish(.failure(error))
             return
         }
-        guard let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else {
+        guard let data = photo.fileDataRepresentation() else {
             finish(.failure(CameraError.captureFailed))
             return
         }
-        finish(.success(image))
+        finish(.success(data))
     }
 
     func photoOutput(
@@ -542,7 +511,7 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
         }
     }
 
-    private func finish(_ result: Result<UIImage, Error>) {
+    private func finish(_ result: Result<Data, Error>) {
         guard !completed else { return }
         completed = true
         completion(result)

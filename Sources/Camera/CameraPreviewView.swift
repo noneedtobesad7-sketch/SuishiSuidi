@@ -4,7 +4,6 @@ import UIKit
 
 struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
-    var interactive: Bool = true
     var onTap: ((CGPoint, CGPoint) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
@@ -14,7 +13,6 @@ struct CameraPreviewView: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewUIView {
         let view = CameraPreviewUIView()
         view.backgroundColor = .black
-        view.isUserInteractionEnabled = interactive
         view.previewLayer.session = session
         view.onTap = { [weak view] layerPoint in
             guard let view else { return }
@@ -27,7 +25,6 @@ struct CameraPreviewView: UIViewRepresentable {
 
     func updateUIView(_ uiView: CameraPreviewUIView, context: Context) {
         context.coordinator.onTap = onTap
-        uiView.isUserInteractionEnabled = interactive
         uiView.previewLayer.session = session
         uiView.onTap = { [weak uiView] layerPoint in
             guard let uiView else { return }

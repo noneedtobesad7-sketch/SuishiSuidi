@@ -21,7 +21,6 @@ struct CameraScreen: View {
     @State private var lastHapticEV: Float = 0
     @State private var showPreciseLocationPrompt = false
     @State private var showExposureSlider = false
-    @StateObject private var sunLighting = SunLightingController()
     @Namespace private var glassNamespace
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -54,12 +53,10 @@ struct CameraScreen: View {
         .onAppear {
             location.start()
             camera.start()
-            sunLighting.start(location: location)
             zoomBase = camera.zoomFactor
         }
         .onDisappear {
             camera.stop()
-            sunLighting.stop()
         }
         .onChange(of: camera.position) { _, _ in
             zoomBase = 1
@@ -69,10 +66,8 @@ struct CameraScreen: View {
             if newPhase == .active {
                 location.start()
                 camera.start()
-                sunLighting.start(location: location)
             } else if newPhase == .background {
                 camera.stop()
-                sunLighting.stop()
             }
         }
         .onChange(of: pickerItem) { _, newItem in
@@ -83,9 +78,6 @@ struct CameraScreen: View {
             if isPrecise {
                 showPreciseLocationPrompt = false
             }
-        }
-        .onChange(of: location.coordinate) { _, _ in
-            sunLighting.refreshSolar(location: location)
         }
         .confirmationDialog(
             "精确位置未开启",
@@ -125,29 +117,13 @@ struct CameraScreen: View {
                 GridOverlay()
             }
 
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                WatermarkOverlay(
-                    timeText: WatermarkFormatter.timeString(
-                        editor.timeOverride ?? context.date,
-                        format: editor.timeFormat
-                    ),
-                    locationText: editor.displayedLocation(fallback: location.placeName),
-                    coordinateText: editor.showCoordinates
-                        ? WatermarkFormatter.coordinateString(
-                            editor.displayedCoordinate(fallback: location.displayedCoordinate),
-                            approximate: editor.displayedCoordinatesAreApproximate(
-                                liveApproximate: location.coordinatesAreApproximate
-                            )
-                        )
-                        : "",
-                    showsPreciseLocationHint: location.isReducedAccuracy
-                        && editor.locationOverride == nil,
-                    bottomInset: 228,
-                    onTapTime: onEditTime,
-                    onTapLocation: onEditLocation,
-                    onTapPreciseLocationHint: presentPreciseLocationPrompt
-                )
-            }
+            LiveWatermarkClock(
+                editor: editor,
+                location: location,
+                onTapTime: onEditTime,
+                onTapLocation: onEditLocation,
+                onTapPreciseLocationHint: presentPreciseLocationPrompt
+            )
 
             if let focusPoint, focusVisible {
                 FocusReticle(point: focusPoint)
@@ -286,8 +262,7 @@ struct CameraScreen: View {
             Spacer()
 
             GlassBeadShutter(
-                session: camera.session,
-                light: sunLighting.state,
+                location: location,
                 enabled: camera.isReady && !camera.isCapturing,
                 action: onCapture
             )
@@ -395,17 +370,6 @@ struct CameraScreen: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .overlay {
-            Circle()
-                .fill(sunLighting.state.color.opacity(0.16 * sunLighting.state.intensity))
-                .frame(width: 18, height: 18)
-                .blur(radius: 5)
-                .offset(
-                    x: sunLighting.state.lightX * 10,
-                    y: sunLighting.state.lightY * 10
-                )
-                .allowsHitTesting(false)
-        }
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
     }
@@ -444,6 +408,40 @@ struct CameraScreen: View {
         } catch {
             pickerItem = nil
             editor.saveError = "无法读取这张照片"
+        }
+    }
+}
+
+private struct LiveWatermarkClock: View {
+    @ObservedObject var editor: EditorState
+    @ObservedObject var location: LocationService
+    let onTapTime: () -> Void
+    let onTapLocation: () -> Void
+    let onTapPreciseLocationHint: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            WatermarkOverlay(
+                timeText: WatermarkFormatter.timeString(
+                    editor.timeOverride ?? context.date,
+                    format: editor.timeFormat
+                ),
+                locationText: editor.displayedLocation(fallback: location.placeName),
+                coordinateText: editor.showCoordinates
+                    ? WatermarkFormatter.coordinateString(
+                        editor.displayedCoordinate(fallback: location.displayedCoordinate),
+                        approximate: editor.displayedCoordinatesAreApproximate(
+                            liveApproximate: location.coordinatesAreApproximate
+                        )
+                    )
+                    : "",
+                showsPreciseLocationHint: location.isReducedAccuracy
+                    && editor.locationOverride == nil,
+                bottomInset: 228,
+                onTapTime: onTapTime,
+                onTapLocation: onTapLocation,
+                onTapPreciseLocationHint: onTapPreciseLocationHint
+            )
         }
     }
 }

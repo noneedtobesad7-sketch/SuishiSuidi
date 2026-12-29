@@ -85,10 +85,10 @@ final class SunLightingController: ObservableObject {
         }
 
         guard motion.isDeviceMotionAvailable else { return }
-        motion.deviceMotionUpdateInterval = 1.0 / 30.0
+        motion.deviceMotionUpdateInterval = 1.0 / 18.0
         motion.startDeviceMotionUpdates(using: .xMagneticNorthZVertical, to: .main) { [weak self] motion, _ in
             guard let self, let motion else { return }
-            self.state = Self.makeState(solar: self.solar, motion: motion)
+            self.publish(Self.makeState(solar: self.solar, motion: motion))
         }
     }
 
@@ -115,10 +115,25 @@ final class SunLightingController: ObservableObject {
             longitude: lastLongitude
         )
         if let motion = motion.deviceMotion {
-            state = Self.makeState(solar: solar, motion: motion)
+            publish(Self.makeState(solar: solar, motion: motion))
         } else {
-            state = Self.makeState(solar: solar, motion: nil)
+            publish(Self.makeState(solar: solar, motion: nil))
         }
+    }
+
+    private func publish(_ next: SunLightState) {
+        let previous = state
+        let dot = previous.lightX * next.lightX + previous.lightY * next.lightY
+        let angle = acos(min(1, max(-1, Double(dot)))) * 180 / .pi
+        let lightingChanged =
+            abs(previous.intensity - next.intensity) > 0.02
+            || abs(previous.elevation - next.elevation) > 0.4
+            || previous.isMoon != next.isMoon
+            || abs(previous.red - next.red) > 0.02
+        if angle < 1, !lightingChanged {
+            return
+        }
+        state = next
     }
 
     private static func makeState(

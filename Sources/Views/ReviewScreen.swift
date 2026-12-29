@@ -24,6 +24,11 @@ struct ReviewScreen: View {
             if let image = editor.capturedImage {
                 VStack(spacing: 12) {
                     topBar
+                    if editor.isPreparingCapture {
+                        Text("正在载入原图…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     imageArea(image)
                     glassToolbar
                 }
@@ -92,7 +97,7 @@ struct ReviewScreen: View {
 
                 Button("保存", action: onSave)
                     .buttonStyle(.glassProminent)
-                    .disabled(editor.isSaving)
+                    .disabled(editor.isSaving || editor.isPreparingCapture)
             }
         }
     }
@@ -277,7 +282,7 @@ struct ReviewScreen: View {
                 Spacer()
                 Button("保存", action: onSave)
                     .buttonStyle(.glassProminent)
-                    .disabled(editor.isSaving)
+                    .disabled(editor.isSaving || editor.isPreparingCapture)
             }
         }
     }

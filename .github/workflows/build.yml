@@ -10,11 +10,11 @@ on:
       prerelease_tag:
         description: Pre-release tag
         type: string
-        default: v0.6.0-beta.2
+        default: v0.6.0-beta.3
       prerelease_name:
         description: Pre-release title
         type: string
-        default: 随时随地 v0.6.0 beta 2
+        default: 随时随地 v0.6.0 beta 3
   push:
     branches:
       - main
@@ -144,9 +144,10 @@ jobs:
           fi
 
           echo "Creating release ${TAG}"
+          bash scripts/release-notes.sh "$TAG" "$IPA_NAME" > release-notes.md
           gh release create "$TAG" "$IPA_NAME" "${IPA_NAME}.sha256" \
             --title "$TITLE" \
-            --generate-notes \
+            --notes-file release-notes.md \
             --target "$GITHUB_SHA"
 
       - name: Publish GitHub Pre-release
@@ -169,9 +170,10 @@ jobs:
           fi
 
           echo "Creating pre-release ${TAG}"
+          bash scripts/release-notes.sh "$TAG" "$IPA_NAME" > release-notes.md
           gh release create "$TAG" "$IPA_NAME" "${IPA_NAME}.sha256" \
             --title "$TITLE" \
-            --notes "随时随地 ${TITLE} 预发行版，供测试安装。这不是正式版，也不会替换已有的稳定发行。" \
+            --notes-file release-notes.md \
             --prerelease \
             --latest=false \
             --target "$GITHUB_SHA"
