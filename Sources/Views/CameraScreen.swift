@@ -21,22 +21,35 @@ struct CameraScreen: View {
     @State private var shutterPressed = false
     @State private var lastHapticEV: Float = 0
     @State private var showPreciseLocationPrompt = false
+    @State private var showExposureSlider = false
+    @Namespace private var glassNamespace
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
-            GalleryWallBackground()
+            Color.black.ignoresSafeArea()
 
-            VStack(spacing: 10) {
-                galleryPlaque
-                framedViewfinder
-                exposureStrip
+            previewLayer
+                .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                topBar
+                if location.isReducedAccuracy {
+                    preciseLocationPill
+                }
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+                if showExposureSlider {
+                    exposurePanel
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+                zoomPills
                 shutterBar
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
         }
         .onAppear {
             location.start()
@@ -86,70 +99,7 @@ struct CameraScreen: View {
         }
     }
 
-    private var galleryPlaque: some View {
-        VStack(spacing: 5) {
-            Text("随时随地")
-                .font(.system(size: 12, weight: .medium, design: .serif))
-                .tracking(3.2)
-                .foregroundStyle(GalleryTheme.ivory.opacity(0.88))
-
-            HStack(spacing: 0) {
-                plaqueItem("快门", camera.shutterText)
-                plaqueItem("ISO", camera.isoText)
-                plaqueItem("白平衡", camera.wbText)
-                plaqueItem("对焦", camera.focusText)
-                plaqueItem("测光", camera.meterText)
-            }
-
-            if location.isReducedAccuracy {
-                Button {
-                    presentPreciseLocationPrompt()
-                } label: {
-                    Text("精确位置未开启")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(GalleryTheme.ivory.opacity(0.92))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(GalleryTheme.walnut.opacity(0.85), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("临时开启精确位置，或前往设置")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(GalleryTheme.plaque.opacity(0.92))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(GalleryTheme.brass.opacity(0.28), lineWidth: 0.8)
-                )
-        )
-    }
-
-    private func plaqueItem(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(label)
-                .font(.system(size: 9, weight: .medium, design: .serif))
-                .tracking(0.4)
-                .foregroundStyle(GalleryTheme.stone.opacity(0.85))
-            Text(value)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(GalleryTheme.ivory)
-                .monospacedDigit()
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var framedViewfinder: some View {
-        GalleryPictureFrame {
-            viewfinder
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var viewfinder: some View {
+    private var previewLayer: some View {
         ZStack {
             CameraPreviewView(session: camera.session) { layerPoint, devicePoint in
                 camera.focusAndExpose(at: devicePoint)
@@ -185,6 +135,7 @@ struct CameraScreen: View {
                         : "",
                     showsPreciseLocationHint: location.isReducedAccuracy
                         && editor.locationOverride == nil,
+                    bottomInset: 228,
                     onTapTime: onEditTime,
                     onTapLocation: onEditLocation,
                     onTapPreciseLocationHint: presentPreciseLocationPrompt
@@ -196,36 +147,15 @@ struct CameraScreen: View {
                     .transition(.opacity)
             }
 
-            VStack {
-                HStack {
-                    viewfinderCircleButton(flashIcon, disabled: camera.position == .front || !camera.isAuthorized) {
-                        camera.toggleFlash()
-                    }
-                    .accessibilityLabel("闪光灯")
-                    Spacer()
-                    viewfinderCircleButton("gearshape.fill") {
-                        onEditFormat()
-                    }
-                    .accessibilityLabel("格式与网格")
-                }
-                .padding(10)
-
-                Spacer()
-
-                zoomPills
-                    .padding(.bottom, 12)
-            }
-
             if !camera.isAuthorized {
                 permissionOverlay
             } else if !camera.isReady {
                 ProgressView()
-                    .tint(GalleryTheme.ivory)
+                    .controlSize(.large)
+                    .tint(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
         .contentShape(Rectangle())
         .gesture(
             MagnificationGesture()
@@ -240,84 +170,102 @@ struct CameraScreen: View {
         )
     }
 
-    private var zoomPills: some View {
-        HStack(spacing: 8) {
-            ForEach(camera.zoomPresets) { preset in
-                let active = abs(camera.zoomFactor - preset.factor) < 0.12
-                Button {
-                    camera.setZoom(preset.factor, animated: true)
-                    zoomBase = preset.factor
-                } label: {
-                    Text(preset.label)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(active ? GalleryTheme.ink : GalleryTheme.ivory)
-                        .frame(width: 38, height: 38)
-                        .background(
-                            Circle().fill(active ? GalleryTheme.brass : Color.black.opacity(0.42))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(GalleryTheme.ivory.opacity(active ? 0.0 : 0.28), lineWidth: 0.8)
-                        )
+    private var topBar: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                glassCircleButton(
+                    flashIcon,
+                    disabled: camera.position == .front || !camera.isAuthorized
+                ) {
+                    camera.toggleFlash()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(preset.label)毫米")
+                .accessibilityLabel("闪光灯")
+                .glassEffectID("flash", in: glassNamespace)
+
+                Spacer()
+
+                glassCircleButton("plusminus") {
+                    withAnimation(.snappy) {
+                        showExposureSlider.toggle()
+                    }
+                }
+                .accessibilityLabel("曝光补偿")
+                .glassEffectID("exposure-toggle", in: glassNamespace)
+
+                glassCircleButton("text.badge.plus", action: onEditWatermark)
+                    .accessibilityLabel("水印")
+                    .glassEffectID("watermark", in: glassNamespace)
+
+                glassCircleButton("gearshape", action: onEditFormat)
+                    .accessibilityLabel("格式与网格")
+                    .glassEffectID("format", in: glassNamespace)
             }
         }
     }
 
-    private var exposureStrip: some View {
-        VStack(spacing: 6) {
-            Text("曝光")
-                .font(.system(size: 11, weight: .medium, design: .serif))
-                .tracking(1.6)
-                .foregroundStyle(GalleryTheme.brass)
+    private var preciseLocationPill: some View {
+        Button(action: presentPreciseLocationPrompt) {
+            Label("精确位置未开启", systemImage: "location.slash")
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.glass)
+        .accessibilityHint("临时开启精确位置，或前往设置")
+    }
 
-            HStack(spacing: 12) {
-                Button {
-                    camera.setExposureBias(0)
-                    lastHapticEV = 0
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "plusminus.circle")
-                            .font(.system(size: 22, weight: .medium))
-                        Text(evReadout)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(GalleryTheme.ivory)
-                    .frame(width: 44)
+    private var zoomPills: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(camera.zoomPresets) { preset in
+                    zoomPresetButton(preset)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("重置曝光")
-
-                ExposureRulerSlider(
-                    value: camera.exposureBias,
-                    range: camera.minExposureBias...max(camera.maxExposureBias, camera.minExposureBias + 0.1)
-                ) { newValue in
-                    camera.setExposureBias(newValue)
-                    if abs(newValue - lastHapticEV) >= 0.1 {
-                        lastHapticEV = newValue
-                        UISelectionFeedbackGenerator().selectionChanged()
-                    }
-                }
-
-                Button(action: onEditWatermark) {
-                    VStack(spacing: 4) {
-                        Image(systemName: "text.badge.plus")
-                            .font(.system(size: 20, weight: .medium))
-                        Text("水印")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(GalleryTheme.ivory)
-                    .frame(width: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("水印")
             }
         }
-        .padding(.horizontal, 4)
+    }
+
+    private var exposurePanel: some View {
+        HStack(spacing: 12) {
+            Button {
+                camera.setExposureBias(0)
+                lastHapticEV = 0
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } label: {
+                Text(evReadout)
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .frame(minWidth: 40)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel("重置曝光")
+
+            Slider(
+                value: Binding(
+                    get: { Double(camera.exposureBias) },
+                    set: { newValue in
+                        let bias = Float(newValue)
+                        camera.setExposureBias(bias)
+                        if abs(bias - lastHapticEV) >= 0.1 {
+                            lastHapticEV = bias
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        }
+                    }
+                ),
+                in: Double(camera.minExposureBias)...Double(max(camera.maxExposureBias, camera.minExposureBias + 0.1))
+            )
+            .tint(.yellow)
+            .accessibilityLabel("曝光补偿")
+
+            Text(evReadout)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .frame(minWidth: 36, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+        .glassEffectID("exposure-panel", in: glassNamespace)
     }
 
     private var shutterBar: some View {
@@ -333,15 +281,12 @@ struct CameraScreen: View {
             Button(action: onCapture) {
                 ZStack {
                     Circle()
-                        .stroke(GalleryTheme.ivory, lineWidth: 3.5)
-                        .frame(width: 74, height: 74)
+                        .stroke(.white, lineWidth: 4)
+                        .frame(width: 76, height: 76)
                     Circle()
-                        .stroke(GalleryTheme.brass.opacity(0.85), lineWidth: 1.2)
-                        .frame(width: 66, height: 66)
-                    Circle()
-                        .fill(GalleryTheme.ivory)
-                        .frame(width: 56, height: 56)
-                        .scaleEffect(shutterPressed ? 0.88 : 1)
+                        .fill(.white)
+                        .frame(width: 62, height: 62)
+                        .scaleEffect(shutterPressed ? 0.9 : 1)
                 }
             }
             .buttonStyle(.plain)
@@ -366,67 +311,54 @@ struct CameraScreen: View {
 
             Button(action: camera.switchCamera) {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(GalleryTheme.ivory)
-                    .frame(width: 48, height: 48)
-                    .background(GalleryTheme.plaque, in: Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(GalleryTheme.brass.opacity(0.35), lineWidth: 0.8)
-                    )
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 52, height: 52)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
             .disabled(camera.isCapturing)
             .accessibilityLabel("切换摄像头")
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 4)
+        .padding(.horizontal, 8)
     }
 
     private var libraryThumb: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(GalleryTheme.plaque)
-                .frame(width: 48, height: 48)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(GalleryTheme.brass.opacity(0.4), lineWidth: 0.9)
-                )
             if let thumbnail = editor.lastThumbnail {
                 Image(uiImage: thumbnail)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
                 Image(systemName: "photo")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(GalleryTheme.ivory)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(.white)
             }
         }
+        .frame(width: 52, height: 52)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
     }
 
     private var permissionOverlay: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Image(systemName: "camera.fill")
                 .font(.largeTitle)
             Text("需要相机权限")
                 .font(.headline)
             Text("允许后才能拍照")
                 .font(.footnote)
-                .foregroundStyle(GalleryTheme.stone)
+                .foregroundStyle(.secondary)
             Button("打开设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(GalleryTheme.brassDeep)
+            .buttonStyle(.glassProminent)
         }
-        .foregroundStyle(GalleryTheme.ivory)
         .padding(24)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(GalleryTheme.wall.opacity(0.88))
+        .background(Color.black.opacity(0.55))
     }
 
     private var flashIcon: String {
@@ -443,25 +375,54 @@ struct CameraScreen: View {
         return String(format: "%+.1f", value)
     }
 
-    private func viewfinderCircleButton(
+    @ViewBuilder
+    private func zoomPresetButton(_ preset: ZoomPreset) -> some View {
+        let active = abs(camera.zoomFactor - preset.factor) < 0.12
+        let label = zoomLabel(for: preset.factor)
+        let button = Button {
+            camera.setZoom(preset.factor, animated: true)
+            zoomBase = preset.factor
+        } label: {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .frame(minWidth: 36, minHeight: 36)
+        }
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("\(label) 变焦")
+
+        if active {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.glass)
+        }
+    }
+
+    private func glassCircleButton(
         _ systemName: String,
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(GalleryTheme.ivory)
-                .frame(width: 38, height: 38)
-                .background(Color.black.opacity(0.42), in: Circle())
-                .overlay(
-                    Circle()
-                        .stroke(GalleryTheme.ivory.opacity(0.22), lineWidth: 0.7)
-                )
+                .font(.body.weight(.semibold))
+                .frame(width: 36, height: 36)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
+    }
+
+    private func zoomLabel(for factor: CGFloat) -> String {
+        if abs(factor - factor.rounded()) < 0.05 {
+            return "\(Int(factor.rounded()))×"
+        }
+        let rounded = (factor * 10).rounded() / 10
+        if abs(rounded - rounded.rounded()) < 0.05 {
+            return "\(Int(rounded.rounded()))×"
+        }
+        return String(format: "%g×", rounded)
     }
 
     private func hideFocus() {
@@ -491,61 +452,16 @@ struct CameraScreen: View {
     }
 }
 
-private struct ExposureRulerSlider: View {
-    let value: Float
-    let range: ClosedRange<Float>
-    let onChange: (Float) -> Void
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = max(geometry.size.width, 1)
-            let span = max(range.upperBound - range.lowerBound, 0.1)
-            let progress = CGFloat((value - range.lowerBound) / span)
-            let tickCount = 21
-
-            ZStack {
-                HStack(spacing: 0) {
-                    ForEach(0..<tickCount, id: \.self) { index in
-                        let isCenter = index == tickCount / 2
-                        Rectangle()
-                            .fill(isCenter ? GalleryTheme.brass : GalleryTheme.ivory.opacity(index % 5 == 0 ? 0.82 : 0.34))
-                            .frame(width: isCenter ? 2 : 1, height: isCenter ? 22 : (index % 5 == 0 ? 14 : 8))
-                        if index < tickCount - 1 {
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-
-                Rectangle()
-                    .fill(GalleryTheme.ivory)
-                    .frame(width: 2, height: 26)
-                    .offset(x: (progress - 0.5) * width)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        let x = min(max(gesture.location.x, 0), width)
-                        let next = range.lowerBound + Float(x / width) * span
-                        onChange(next)
-                    }
-            )
-        }
-        .frame(height: 32)
-    }
-}
-
 private struct FocusReticle: View {
     let point: CGPoint
 
     var body: some View {
         GeometryReader { geometry in
-            let box: CGFloat = 68
+            let box: CGFloat = 72
             let x = min(max(point.x, box / 2), geometry.size.width - box / 2)
             let y = min(max(point.y, box / 2), geometry.size.height - box / 2)
-            RoundedRectangle(cornerRadius: 3)
-                .stroke(GalleryTheme.ivory.opacity(0.94), lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(Color.yellow, lineWidth: 1.4)
                 .frame(width: box, height: box)
                 .position(x: x, y: y)
         }
@@ -567,7 +483,7 @@ private struct GridOverlay: View {
                     path.addLine(to: CGPoint(x: geometry.size.width, y: y))
                 }
             }
-            .stroke(GalleryTheme.ivory.opacity(0.38), lineWidth: 0.5)
+            .stroke(Color.white.opacity(0.38), lineWidth: 0.5)
         }
         .allowsHitTesting(false)
     }

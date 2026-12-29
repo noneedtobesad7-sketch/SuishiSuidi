@@ -14,24 +14,24 @@ struct ReviewScreen: View {
     @State private var pendingTextRect: CGRect?
     @State private var editingTextID: UUID?
     @State private var showShapeHelp = false
+    @State private var showClearConfirm = false
     @State private var customColor: Color = .white
 
     var body: some View {
         ZStack {
-            GalleryWallBackground()
+            Color.black.ignoresSafeArea()
 
             if let image = editor.capturedImage {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     topBar
                     imageArea(image)
-                    paletteDeck
+                    glassToolbar
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
             } else {
-                Text("没有照片")
-                    .foregroundStyle(GalleryTheme.stone)
+                ContentUnavailableView("没有照片", systemImage: "photo")
             }
 
             if let rect = pendingTextRect {
@@ -51,46 +51,50 @@ struct ReviewScreen: View {
         }
         .sheet(isPresented: $showShapeHelp) {
             shapeHelpSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog(
+            "清除全部标注？",
+            isPresented: $showClearConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("清除", role: .destructive) {
+                editor.clearAnnotations()
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .onAppear {
+            customColor = editor.annotationColor.color
+        }
+        .onChange(of: editor.annotationColor) { _, newValue in
+            customColor = newValue.color
         }
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            Button(action: onCancel) {
-                Label("重拍", systemImage: "chevron.left")
-                    .font(.subheadline.weight(.medium))
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                Button(action: onCancel) {
+                    Label("重拍", systemImage: "chevron.left")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.glass)
+                .accessibilityLabel("返回重拍")
+
+                Spacer()
+
+                Button("格式", action: onEditFormat)
+                    .buttonStyle(.glass)
+
+                Button("水印", action: onEditWatermark)
+                    .buttonStyle(.glass)
+
+                Button("保存", action: onSave)
+                    .buttonStyle(.glassProminent)
+                    .disabled(editor.isSaving)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(GalleryTheme.ivory)
-            .accessibilityLabel("返回重拍")
-
-            Spacer()
-
-            plaqueButton("格式", action: onEditFormat)
-            plaqueButton("水印", action: onEditWatermark)
-
-            Button("保存", action: onSave)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(GalleryTheme.save, in: Capsule())
-                .foregroundStyle(GalleryTheme.ivory)
-                .disabled(editor.isSaving)
         }
-    }
-
-    private func plaqueButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(GalleryTheme.plaque, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(GalleryTheme.brass.opacity(0.28), lineWidth: 0.8)
-            )
-            .foregroundStyle(GalleryTheme.ivory)
-            .buttonStyle(.plain)
     }
 
     private func imageArea(_ image: UIImage) -> some View {
@@ -160,152 +164,129 @@ struct ReviewScreen: View {
         .aspectRatio(image.size.width / image.size.height, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(GalleryTheme.mat.opacity(0.35), lineWidth: 1)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var glassToolbar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("工具", selection: toolSelection) {
+                Text("画笔").tag(AnnotationTool.marker)
+                Text("文字框").tag(AnnotationTool.text)
+                Text("选择").tag(AnnotationTool.idle)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("标注工具")
+
+            if editor.activeTool == .text {
+                Button("新建文字框") {
+                    createOrEditTextBox()
+                }
+                .buttonStyle(.glass)
+            }
+
+            if editor.activeTool == .marker {
+                Picker("粗细", selection: $editor.strokeWidth) {
+                    ForEach(StrokeWidthOption.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityLabel("画笔粗细")
+            }
+
+            colorRow
+
+            if case .text = editor.selectedAnnotation?.body {
+                textSizeBar
+            }
+
+            actionRow
+
+            Text(hintText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+    }
+
+    private var toolSelection: Binding<AnnotationTool> {
+        Binding(
+            get: { editor.activeTool },
+            set: { newValue in
+                if newValue == .text {
+                    createOrEditTextBox()
+                } else {
+                    editor.activeTool = newValue
+                    if newValue != .idle {
+                        editor.selectedAnnotationID = nil
+                    }
+                }
+            }
         )
     }
 
-    private var paletteDeck: some View {
-        ZStack(alignment: .leading) {
-            ArtistPaletteTray {
-                VStack(alignment: .leading, spacing: 8) {
-                    paintDabRow
-                    widthRow
-                    toolRow
-                    if case .text = editor.selectedAnnotation?.body {
-                        textSizeBar
-                    }
-                    actionRow
-                    Text(hintText)
-                        .font(.caption2)
-                        .foregroundStyle(GalleryTheme.ink.opacity(0.72))
-                        .lineLimit(2)
-                }
-            }
-
-            saveThumbButton
-                .padding(.leading, 10)
-        }
-    }
-
-    private var paintDabRow: some View {
-        HStack(spacing: 6) {
+    private var colorRow: some View {
+        HStack(spacing: 10) {
             ForEach(AnnotationColor.palette, id: \.self) { color in
                 Button {
                     editor.recolorSelected(to: color)
                     customColor = color.color
                 } label: {
-                    PaintDab(
-                        color: color.color,
-                        selected: editor.annotationColor == color
-                    )
+                    Circle()
+                        .fill(color.color)
+                        .frame(width: 26, height: 26)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(
+                                    editor.annotationColor == color ? Color.white : Color.white.opacity(0.28),
+                                    lineWidth: editor.annotationColor == color ? 2.4 : 1
+                                )
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("颜色")
             }
 
-            ColorPicker("", selection: $customColor, supportsOpacity: false)
+            ColorPicker("自定义颜色", selection: $customColor, supportsOpacity: false)
                 .labelsHidden()
-                .frame(width: 30, height: 32)
-                .background(
-                    PaintDab(color: customColor, selected: false, custom: true)
-                        .allowsHitTesting(false)
-                )
                 .onChange(of: customColor) { _, newValue in
                     editor.recolorSelected(to: AnnotationColor(newValue))
                 }
-                .accessibilityLabel("自定义颜色")
 
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var widthRow: some View {
-        HStack(spacing: 6) {
-            ForEach(StrokeWidthOption.allCases) { option in
-                Button(option.title) {
-                    editor.strokeWidth = option
-                }
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    editor.strokeWidth == option ? GalleryTheme.ink : GalleryTheme.ivory.opacity(0.55),
-                    in: Capsule()
-                )
-                .foregroundStyle(editor.strokeWidth == option ? GalleryTheme.ivory : GalleryTheme.ink)
-                .buttonStyle(.plain)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var toolRow: some View {
-        HStack(spacing: 6) {
-            modeChip("画笔", systemImage: "pencil.tip", tool: .marker)
-            Button {
-                createOrEditTextBox()
-            } label: {
-                Label("文字框", systemImage: "textbox")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(
-                        editor.activeTool == .text ? GalleryTheme.ink : GalleryTheme.ivory.opacity(0.55),
-                        in: Capsule()
-                    )
-                    .foregroundStyle(editor.activeTool == .text ? GalleryTheme.ivory : GalleryTheme.ink)
-            }
-            .buttonStyle(.plain)
-
-            modeChip("选择拖动", systemImage: "hand.draw", tool: .idle, forceIdle: true)
             Spacer(minLength: 0)
         }
     }
 
     private var actionRow: some View {
-        HStack(spacing: 8) {
-            iconChip("arrow.uturn.backward", enabled: !editor.undoStack.isEmpty, label: "撤销") {
-                editor.undo()
-            }
-            iconChip("arrow.uturn.forward", enabled: !editor.redoStack.isEmpty, label: "重做") {
-                editor.redo()
-            }
-            iconChip("trash", enabled: !editor.annotations.isEmpty, label: "清除") {
-                editor.clearAnnotations()
-            }
-            iconChip("questionmark", enabled: true, label: "支持的符号") {
-                showShapeHelp = true
-            }
-            Spacer()
-        }
-    }
-
-    private var saveThumbButton: some View {
-        Button(action: onSave) {
-            ZStack {
-                Circle()
-                    .fill(GalleryTheme.save)
-                    .frame(width: 46, height: 46)
-                    .shadow(color: Color.black.opacity(0.25), radius: 3, x: 0, y: 1)
-                Text("保存")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(GalleryTheme.ivory)
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                glassIconButton("arrow.uturn.backward", enabled: !editor.undoStack.isEmpty, label: "撤销") {
+                    editor.undo()
+                }
+                glassIconButton("arrow.uturn.forward", enabled: !editor.redoStack.isEmpty, label: "重做") {
+                    editor.redo()
+                }
+                glassIconButton("trash", enabled: !editor.annotations.isEmpty, label: "清除") {
+                    showClearConfirm = true
+                }
+                glassIconButton("questionmark", enabled: true, label: "支持的符号") {
+                    showShapeHelp = true
+                }
+                Spacer()
+                Button("保存", action: onSave)
+                    .buttonStyle(.glassProminent)
+                    .disabled(editor.isSaving)
             }
         }
-        .buttonStyle(.plain)
-        .disabled(editor.isSaving)
-        .opacity(editor.isSaving ? 0.5 : 1)
-        .accessibilityLabel("保存")
     }
 
     private var textSizeBar: some View {
         HStack {
             Text("字号")
                 .font(.caption)
-                .foregroundStyle(GalleryTheme.ink.opacity(0.75))
+                .foregroundStyle(.secondary)
             Slider(
                 value: Binding(
                     get: {
@@ -322,7 +303,6 @@ struct ReviewScreen: View {
                 ),
                 in: 0.018...0.12
             )
-            .tint(GalleryTheme.brassDeep)
         }
     }
 
@@ -350,38 +330,7 @@ struct ReviewScreen: View {
         return text.text
     }
 
-    private func modeChip(
-        _ title: String,
-        systemImage: String,
-        tool: AnnotationTool,
-        forceIdle: Bool = false
-    ) -> some View {
-        let selected = editor.activeTool == tool
-        return Button {
-            if forceIdle {
-                editor.activeTool = .idle
-            } else {
-                editor.activeTool = selected ? .idle : tool
-            }
-            if editor.activeTool != .idle {
-                editor.selectedAnnotationID = nil
-            }
-        } label: {
-            Label(title, systemImage: systemImage)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    selected ? GalleryTheme.ink : GalleryTheme.ivory.opacity(0.55),
-                    in: Capsule()
-                )
-                .foregroundStyle(selected ? GalleryTheme.ivory : GalleryTheme.ink)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(forceIdle ? "选择拖动" : title)
-    }
-
-    private func iconChip(
+    private func glassIconButton(
         _ systemName: String,
         enabled: Bool,
         label: String,
@@ -389,12 +338,11 @@ struct ReviewScreen: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.subheadline.weight(.semibold))
-                .frame(width: 32, height: 32)
-                .background(GalleryTheme.ivory.opacity(0.55), in: Circle())
-                .foregroundStyle(GalleryTheme.ink)
+                .font(.body.weight(.semibold))
+                .frame(width: 28, height: 28)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
         .accessibilityLabel(label)
