@@ -44,7 +44,9 @@ struct ContentView: View {
             }
 
             if editor.isSaving {
-                Color.black.opacity(0.4).ignoresSafeArea()
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
                 ProgressView("保存中…")
                     .padding(20)
                     .glassEffect(.regular, in: .rect(cornerRadius: 20))

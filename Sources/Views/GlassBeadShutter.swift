@@ -10,6 +10,8 @@ struct GlassBeadShutter: View {
     @State private var pressed = false
     @Environment(\.scenePhase) private var scenePhase
 
+    private let beadSize: CGFloat = 106
+
     var body: some View {
         let light = lighting.state
         Button(action: action) {
@@ -20,7 +22,7 @@ struct GlassBeadShutter: View {
                     .scaleEffect(pressed ? 0.94 : 1)
                     .animation(.spring(response: 0.28, dampingFraction: 0.55), value: pressed)
             }
-            .frame(width: 108, height: 112)
+            .frame(width: 132, height: 140)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -60,25 +62,25 @@ struct GlassBeadShutter: View {
         Ellipse()
             .fill(Color.black.opacity(light.shadowOpacity))
             .frame(
-                width: 52 + abs(light.shadowOffset.width) * 0.35,
-                height: 12 + light.shadowBlur * 0.2
+                width: 72 + abs(light.shadowOffset.width) * 0.4,
+                height: 16 + light.shadowBlur * 0.22
             )
             .blur(radius: light.shadowBlur)
             .offset(
                 x: light.shadowOffset.width,
-                y: 36 + light.shadowOffset.height * 0.35
+                y: 50 + light.shadowOffset.height * 0.35
             )
             .allowsHitTesting(false)
     }
 
     private func causticSpot(_ light: SunLightState) -> some View {
         Ellipse()
-            .fill(light.color.opacity(0.55 * light.intensity))
-            .frame(width: 16, height: 8)
-            .blur(radius: 2.2)
+            .fill(light.color.opacity(0.62 * light.intensity))
+            .frame(width: 22, height: 10)
+            .blur(radius: 2.4)
             .offset(
                 x: light.shadowOffset.width * 0.72,
-                y: 34 + light.shadowOffset.height * 0.28
+                y: 48 + light.shadowOffset.height * 0.28
             )
             .blendMode(.plusLighter)
             .allowsHitTesting(false)
@@ -86,31 +88,56 @@ struct GlassBeadShutter: View {
 
     private func bead(_ light: SunLightState) -> some View {
         let highlight = UnitPoint(
-            x: 0.5 + light.lightX * 0.34,
-            y: 0.5 + light.lightY * 0.34
+            x: 0.5 + light.lightX * 0.32,
+            y: 0.5 + light.lightY * 0.32
         )
         let opposite = UnitPoint(
-            x: 0.5 - light.lightX * 0.38,
-            y: 0.5 - light.lightY * 0.38
+            x: 0.5 - light.lightX * 0.36,
+            y: 0.5 - light.lightY * 0.36
         )
+        let lightAngle = Double(atan2(light.lightY, light.lightX)) * 180 / .pi
 
         return ZStack {
             Circle()
-                .fill(Color.white.opacity(0.04))
+                .fill(Color.white.opacity(0.015))
                 .glassEffect(.clear, in: .circle)
+
+            // Suggests the inverted, compressed image inside a glass sphere
+            // without sampling the UIKit camera preview.
+            Circle()
+                .strokeBorder(
+                    AngularGradient(
+                        colors: [
+                            Color.white.opacity(0.10),
+                            Color.clear,
+                            Color.black.opacity(0.16),
+                            Color.clear,
+                            Color.white.opacity(0.10)
+                        ],
+                        center: .center,
+                        angle: .degrees(lightAngle + 90)
+                    ),
+                    lineWidth: 10
+                )
+                .blur(radius: 1.4)
+                .padding(10)
+                .scaleEffect(x: 1.08, y: 0.86)
+                .rotationEffect(.degrees(180))
+                .opacity(0.85)
 
             Circle()
                 .fill(
                     RadialGradient(
                         colors: [
-                            Color.white.opacity(0.02),
+                            Color.white.opacity(0.04),
                             Color.clear,
-                            Color.black.opacity(0.10),
-                            Color.black.opacity(0.28)
+                            Color.clear,
+                            Color.black.opacity(0.08),
+                            Color.black.opacity(0.22)
                         ],
                         center: .center,
-                        startRadius: 8,
-                        endRadius: 40
+                        startRadius: 18,
+                        endRadius: 54
                     )
                 )
 
@@ -118,49 +145,59 @@ struct GlassBeadShutter: View {
                 .strokeBorder(
                     AngularGradient(
                         colors: [
-                            light.color.opacity(0.95),
-                            Color.white.opacity(0.35),
-                            Color.black.opacity(0.45),
-                            Color.white.opacity(0.22),
-                            light.color.opacity(0.95)
+                            Color.white.opacity(0.95),
+                            light.color.opacity(0.85),
+                            Color.white.opacity(0.28),
+                            Color.black.opacity(0.28),
+                            Color.white.opacity(0.55),
+                            Color.white.opacity(0.95)
                         ],
                         center: .center,
-                        angle: .degrees(Double(atan2(light.lightY, light.lightX)) * 180 / .pi)
+                        angle: .degrees(lightAngle)
                     ),
-                    lineWidth: 1.4
+                    lineWidth: 1.15
                 )
+
+            Circle()
+                .strokeBorder(Color.white.opacity(0.55), lineWidth: 0.6)
+                .padding(1.4)
 
             Ellipse()
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.16),
+                            Color.white.opacity(0.22),
                             Color.clear,
-                            Color.black.opacity(0.10)
+                            Color.black.opacity(0.08)
                         ],
                         startPoint: highlight,
                         endPoint: opposite
                     )
                 )
-                .frame(width: 54, height: 22)
-                .rotationEffect(.degrees(Double(atan2(light.lightY, light.lightX)) * 180 / .pi + 90))
-                .blur(radius: 1.2)
+                .frame(width: 72, height: 28)
+                .rotationEffect(.degrees(lightAngle + 90))
+                .blur(radius: 1.1)
                 .blendMode(.plusLighter)
 
             Ellipse()
-                .fill(Color.white.opacity(0.28 * light.intensity))
-                .frame(width: 18, height: 10)
-                .blur(radius: 3)
-                .offset(x: -light.lightX * 18, y: -light.lightY * 18)
+                .fill(Color.white.opacity(0.34 * light.intensity))
+                .frame(width: 24, height: 12)
+                .blur(radius: 3.2)
+                .offset(x: -light.lightX * 26, y: -light.lightY * 26)
                 .blendMode(.plusLighter)
+
+            Ellipse()
+                .fill(Color.white.opacity(0.98))
+                .frame(width: 11, height: 7)
+                .offset(x: light.lightX * 24, y: light.lightY * 24)
+                .shadow(color: light.color.opacity(0.9), radius: 1.2)
 
             Ellipse()
                 .fill(light.color.opacity(0.95))
-                .frame(width: 9, height: 6)
-                .offset(x: light.lightX * 16, y: light.lightY * 16)
-                .shadow(color: light.color.opacity(0.8), radius: 1.5)
+                .frame(width: 7, height: 4.5)
+                .offset(x: light.lightX * 24, y: light.lightY * 24)
         }
-        .frame(width: 76, height: 76)
+        .frame(width: beadSize, height: beadSize)
         .clipShape(Circle())
     }
 }

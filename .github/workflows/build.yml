@@ -10,11 +10,11 @@ on:
       prerelease_tag:
         description: Pre-release tag
         type: string
-        default: v0.6.0-beta.3
+        default: v0.6.0-beta.4
       prerelease_name:
         description: Pre-release title
         type: string
-        default: 随时随地 v0.6.0 beta 3
+        default: 随时随地 v0.6.0 beta 4
   push:
     branches:
       - main
@@ -33,11 +33,8 @@ concurrency:
 
 jobs:
   build:
-    # xcode-27, macos-26, macos-15, and macos-latest are all Apple Silicon.
-    # GitHub currently cancels those jobs after ~15 minutes when no arm64
-    # macOS runner is acquired. macos-26-intel is a separate Intel pool and
-    # still has Xcode 26.6 plus the iOS 26.5 SDK, which can build this app.
-    runs-on: macos-26-intel
+    # Published IPAs must come from the iOS 27 SDK on the xcode-27 image.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -48,10 +45,12 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          if [[ -d /Applications/Xcode_26.6.app ]]; then
-            sudo xcode-select -s /Applications/Xcode_26.6.app
+          if [[ -d /Applications/Xcode_27.2.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          elif [[ -d /Applications/Xcode_27.1.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
           else
-            echo "Xcode 26.6 is not installed on this runner"
+            echo "Xcode 27 is not installed on this runner"
             ls /Applications | grep -E '^Xcode' || true
             exit 1
           fi
@@ -59,7 +58,6 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -E 'iphoneos|iOS'
           swift --version
-          uname -m
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -81,7 +79,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            SWIFT_ACTIVE_COMPILATION_CONDITIONS="IOS26_SDK" \
             build | tee build.log
 
       - name: Upload build log
@@ -182,8 +179,8 @@ jobs:
           fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Pre-release ${TAG} already exists; refusing to overwrite."
-            exit 1
+            echo "Pre-release ${TAG} already exists; leaving the published assets unchanged."
+            exit 0
           fi
 
           echo "Creating pre-release ${TAG}"

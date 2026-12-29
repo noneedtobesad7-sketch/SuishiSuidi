@@ -19,7 +19,7 @@ struct ReviewScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            reviewBackdrop
 
             if let image = editor.capturedImage {
                 VStack(spacing: 12) {
@@ -168,8 +168,28 @@ struct ReviewScreen: View {
         }
         .aspectRatio(image.size.width / image.size.height, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var reviewBackdrop: some View {
+        if let image = editor.capturedImage {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .blur(radius: 42, opaque: true)
+                .overlay {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                }
+                .ignoresSafeArea()
+        } else {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+        }
     }
 
     private var glassToolbar: some View {

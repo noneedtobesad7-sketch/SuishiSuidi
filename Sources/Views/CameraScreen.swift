@@ -43,8 +43,7 @@ struct CameraScreen: View {
                     exposurePanel
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                zoomPills
-                shutterBar
+                shutterCluster
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -197,16 +196,6 @@ struct CameraScreen: View {
         .accessibilityHint("临时开启精确位置，或前往设置")
     }
 
-    private var zoomPills: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                ForEach(camera.zoomPresets) { preset in
-                    zoomPresetButton(preset)
-                }
-            }
-        }
-    }
-
     private var exposurePanel: some View {
         HStack(spacing: 12) {
             Button {
@@ -251,35 +240,66 @@ struct CameraScreen: View {
         .glassEffectID("exposure-panel", in: glassNamespace)
     }
 
-    private var shutterBar: some View {
-        HStack {
-            PhotosPicker(selection: $pickerItem, matching: .images) {
-                libraryThumb
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("相册")
+    private var shutterCluster: some View {
+        ZStack(alignment: .bottom) {
+            zoomArc
+                .padding(.bottom, 86)
 
-            Spacer()
+            HStack(alignment: .bottom) {
+                PhotosPicker(selection: $pickerItem, matching: .images) {
+                    libraryThumb
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("相册")
+
+                Spacer()
+
+                Button(action: camera.switchCamera) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 52, height: 52)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .disabled(camera.isCapturing)
+                .accessibilityLabel("切换摄像头")
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 6)
 
             GlassBeadShutter(
                 location: location,
                 enabled: camera.isReady && !camera.isCapturing,
                 action: onCapture
             )
-
-            Spacer()
-
-            Button(action: camera.switchCamera) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 52, height: 52)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .disabled(camera.isCapturing)
-            .accessibilityLabel("切换摄像头")
+            .padding(.bottom, 2)
         }
-        .padding(.horizontal, 8)
+        .frame(height: 236)
+    }
+
+    private var zoomArc: some View {
+        let presets = camera.zoomPresets
+        return GlassEffectContainer(spacing: 8) {
+            GeometryReader { geometry in
+                let count = max(presets.count, 1)
+                let radius = min(geometry.size.width * 0.30, 102)
+                let center = CGPoint(
+                    x: geometry.size.width / 2,
+                    y: geometry.size.height - 6
+                )
+                ForEach(Array(presets.enumerated()), id: \.element.id) { index, preset in
+                    let t = count == 1 ? 0.5 : CGFloat(index) / CGFloat(count - 1)
+                    let degrees = 156 - 132 * t
+                    let radians = degrees * .pi / 180
+                    zoomPresetButton(preset)
+                        .position(
+                            x: center.x + cos(radians) * radius,
+                            y: center.y - sin(radians) * radius
+                        )
+                }
+            }
+        }
+        .frame(height: 128)
     }
 
     private var libraryThumb: some View {
@@ -437,7 +457,7 @@ private struct LiveWatermarkClock: View {
                     : "",
                 showsPreciseLocationHint: location.isReducedAccuracy
                     && editor.locationOverride == nil,
-                bottomInset: 228,
+                bottomInset: 286,
                 onTapTime: onTapTime,
                 onTapLocation: onTapLocation,
                 onTapPreciseLocationHint: onTapPreciseLocationHint
