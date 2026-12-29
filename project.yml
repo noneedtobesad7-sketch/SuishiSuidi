@@ -2,14 +2,14 @@ name: Suishisuidi
 options:
   bundleIdPrefix: com.noneedtobesad7
   deploymentTarget:
-    iOS: "27.0"
+    iOS: "26.0"
   developmentLanguage: zh-Hans
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
 targets:
   Suishisuidi:
     type: application
