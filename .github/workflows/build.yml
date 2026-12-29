@@ -73,6 +73,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="IOS26_SDK" \
             build | tee build.log
 
       - name: Upload build log

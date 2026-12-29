@@ -22,6 +22,7 @@
 - 珠心显示的是珠子后面的真实取景，没有再做球面倒像折射。透明玻璃的边缘、高光、阴影和聚焦光斑用 SwiftUI 绘制。
 - 这是未签名测试包，需要用 LiveContainer 或 SideStore 安装。
 - 最低系统改为 iOS 26.0。用 iOS 26.5 SDK 构建，仍可在 iOS 27 设备上安装。这样做是因为 GitHub 的 `xcode-27` 运行器目前经常分配不到机器。
+- 这份安装包用手写识别的 Vision 文字识别。iOS 27 的 `PKStrokeRecognizer` 不在 iOS 26.5 SDK 里，所以这次构建不能调用它。
 
 ## v0.6.0-beta.2
 
