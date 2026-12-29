@@ -33,10 +33,11 @@ concurrency:
 
 jobs:
   build:
-    # xcode-27 is the only hosted image with the iOS 27 SDK, but GitHub
-    # currently fails to assign that runner and cancels the job after ~15 minutes.
-    # macos-26 has Xcode 26.6 and the iOS 26.5 SDK, which can build this app.
-    runs-on: macos-26
+    # xcode-27, macos-26, macos-15, and macos-latest are all Apple Silicon.
+    # GitHub currently cancels those jobs after ~15 minutes when no arm64
+    # macOS runner is acquired. macos-26-intel is a separate Intel pool and
+    # still has Xcode 26.6 plus the iOS 26.5 SDK, which can build this app.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -47,11 +48,18 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode_26.6.app
+          if [[ -d /Applications/Xcode_26.6.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          else
+            echo "Xcode 26.6 is not installed on this runner"
+            ls /Applications | grep -E '^Xcode' || true
+            exit 1
+          fi
           xcode-select -p
           xcodebuild -version
           xcodebuild -showsdks | grep -E 'iphoneos|iOS'
           swift --version
+          uname -m
 
       - name: Install XcodeGen
         run: brew install xcodegen
