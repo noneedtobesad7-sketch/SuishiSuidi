@@ -348,6 +348,13 @@ struct GeoCoordinate: Equatable {
             && latitude >= -90 && latitude <= 90
             && longitude >= -180 && longitude <= 180
     }
+
+    func roundedApproximate() -> GeoCoordinate {
+        GeoCoordinate(
+            latitude: (latitude * 100).rounded() / 100,
+            longitude: (longitude * 100).rounded() / 100
+        )
+    }
 }
 
 enum LayoutMetrics {
@@ -417,16 +424,32 @@ enum WatermarkFormatter {
         return nil
     }
 
-    static func coordinateString(_ coordinate: GeoCoordinate?) -> String {
+    static func coordinateString(
+        _ coordinate: GeoCoordinate?,
+        approximate: Bool = false
+    ) -> String {
         guard let coordinate, coordinate.isValid else { return "" }
-        let latHemisphere = coordinate.latitude >= 0 ? "N" : "S"
-        let lonHemisphere = coordinate.longitude >= 0 ? "E" : "W"
-        return String(
+        let value = approximate ? coordinate.roundedApproximate() : coordinate
+        let latHemisphere = value.latitude >= 0 ? "N" : "S"
+        let lonHemisphere = value.longitude >= 0 ? "E" : "W"
+        let formatted: String
+        if approximate {
+            formatted = String(
+                format: "%.2f°%@  %.2f°%@",
+                abs(value.latitude),
+                latHemisphere,
+                abs(value.longitude),
+                lonHemisphere
+            )
+            return "约 \(formatted)"
+        }
+        formatted = String(
             format: "%.5f°%@  %.5f°%@",
-            abs(coordinate.latitude),
+            abs(value.latitude),
             latHemisphere,
-            abs(coordinate.longitude),
+            abs(value.longitude),
             lonHemisphere
         )
+        return formatted
     }
 }

@@ -26,6 +26,11 @@
 	<string>用于拍摄照片并添加水印。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于在水印中显示当前地点和经纬度，并在地图上选点。</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>PreciseWatermarkLocation</key>
+		<string>开启精确位置后，水印可以显示街道、门牌和具体地点，经纬度也会更准确。</string>
+	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于把带水印的照片保存到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>

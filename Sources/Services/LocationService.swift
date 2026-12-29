@@ -4,10 +4,13 @@ import MapKit
 import Combine
 
 final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
+    static let temporaryPrecisePurposeKey = "PreciseWatermarkLocation"
+
     @Published var placeName: String = "定位中…"
     @Published var coordinate: GeoCoordinate?
     @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
     @Published var isReducedAccuracy = false
+    @Published var isPreciseLocation = false
     @Published var horizontalAccuracy: CLLocationAccuracy = -1
 
     private let manager = CLLocationManager()
@@ -18,6 +21,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     private var lastAcceptedLocation: CLLocation?
     private var lastGeocodeTime = Date.distantPast
     private var hasFreshFix = false
+    private var lastGeocodedAdministrativeOnly = false
 
     override init() {
         super.init()
@@ -39,8 +43,28 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             placeName = "未授权定位"
             coordinate = nil
             isReducedAccuracy = false
+            isPreciseLocation = false
         @unknown default:
             break
+        }
+    }
+
+    var displayedCoordinate: GeoCoordinate? {
+        guard let coordinate else { return nil }
+        return isReducedAccuracy ? coordinate.roundedApproximate() : coordinate
+    }
+
+    var coordinatesAreApproximate: Bool {
+        isReducedAccuracy && coordinate != nil
+    }
+
+    func requestTemporaryPreciseLocation() {
+        manager.requestTemporaryFullAccuracyAuthorization(
+            withPurposeKey: Self.temporaryPrecisePurposeKey
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.refreshAccuracyAuthorization()
+            }
         }
     }
 
@@ -60,6 +84,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             placeName = "未授权定位"
             coordinate = nil
             isReducedAccuracy = false
+            isPreciseLocation = false
         @unknown default:
             break
         }
@@ -111,6 +136,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     private func shouldIgnoreCoarserFix(_ location: CLLocation) -> Bool {
+        if isReducedAccuracy { return false }
         guard let lastAcceptedLocation else { return false }
         let age = abs(location.timestamp.timeIntervalSinceNow)
         if age > 15 {
@@ -127,6 +153,9 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     private func shouldRegeocode(_ location: CLLocation) -> Bool {
         guard let lastGeocodedLocation else { return true }
+        if lastGeocodedAdministrativeOnly != isReducedAccuracy {
+            return true
+        }
         if accuracyImprovedSignificantly(from: lastGeocodedLocation, to: location) {
             return true
         }
@@ -155,7 +184,23 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     private func refreshAccuracyAuthorization() {
-        isReducedAccuracy = manager.accuracyAuthorization == .reducedAccuracy
+        let previousReduced = isReducedAccuracy
+        let previousPrecise = isPreciseLocation
+        let authorized = manager.authorizationStatus == .authorizedWhenInUse
+            || manager.authorizationStatus == .authorizedAlways
+        isReducedAccuracy = authorized && manager.accuracyAuthorization == .reducedAccuracy
+        isPreciseLocation = authorized && manager.accuracyAuthorization == .fullAccuracy
+
+        if previousReduced != isReducedAccuracy || previousPrecise != isPreciseLocation {
+            regeocodeCurrentLocation()
+        }
+    }
+
+    private func regeocodeCurrentLocation() {
+        guard let location = lastAcceptedLocation ?? lastGeocodedLocation else { return }
+        lastGeocodedLocation = nil
+        pendingLocation = location
+        reverseGeocodeIfNeeded()
     }
 
     private func reverseGeocodeIfNeeded() {
@@ -164,34 +209,56 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         isGeocoding = true
         lastGeocodeTime = Date()
 
+        let administrativeOnly = isReducedAccuracy
         geocoder.reverseGeocodeLocation(
             location,
             preferredLocale: Locale(identifier: "zh_CN")
         ) { [weak self] placemarks, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
+                if administrativeOnly != self.isReducedAccuracy {
+                    self.isGeocoding = false
+                    self.pendingLocation = location
+                    self.reverseGeocodeIfNeeded()
+                    return
+                }
                 if let placemark = placemarks?.first {
-                    self.placeName = Self.displayName(for: placemark)
+                    self.placeName = Self.displayName(
+                        for: placemark,
+                        administrativeOnly: administrativeOnly
+                    )
                     self.lastGeocodedLocation = location
                     self.coordinate = GeoCoordinate(location.coordinate)
                 } else if self.placeName == "定位中…" || self.placeName == "定位失败" {
-                    self.placeName = String(
-                        format: "%.4f, %.4f",
-                        location.coordinate.latitude,
-                        location.coordinate.longitude
+                    let fallback = GeoCoordinate(location.coordinate)
+                    self.placeName = WatermarkFormatter.coordinateString(
+                        administrativeOnly ? fallback.roundedApproximate() : fallback,
+                        approximate: administrativeOnly
                     )
-                    self.coordinate = GeoCoordinate(location.coordinate)
+                    self.coordinate = fallback
+                    self.lastGeocodedLocation = location
                 }
+                self.lastGeocodedAdministrativeOnly = administrativeOnly
                 self.isGeocoding = false
                 if self.pendingLocation != nil {
                     self.reverseGeocodeIfNeeded()
+                } else if self.lastGeocodedAdministrativeOnly != self.isReducedAccuracy {
+                    self.regeocodeCurrentLocation()
                 }
             }
         }
     }
 
-    static func displayName(for placemark: CLPlacemark, specificName: String? = nil) -> String {
-        assembleAddress(fields: AddressFields(placemark: placemark), specificName: specificName)
+    static func displayName(
+        for placemark: CLPlacemark,
+        specificName: String? = nil,
+        administrativeOnly: Bool = false
+    ) -> String {
+        assembleAddress(
+            fields: AddressFields(placemark: placemark),
+            specificName: specificName,
+            administrativeOnly: administrativeOnly
+        )
     }
 
     static func displayName(for mapItem: MKMapItem) async -> String {
@@ -223,11 +290,17 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         return WatermarkFormatter.coordinateString(coordinate)
     }
 
-    static func displayName(forCoordinate coordinate: GeoCoordinate) async -> String {
+    static func displayName(
+        forCoordinate coordinate: GeoCoordinate,
+        administrativeOnly: Bool = false
+    ) async -> String {
         if let placemark = await reversePlacemark(for: coordinate) {
-            return displayName(for: placemark)
+            return displayName(for: placemark, administrativeOnly: administrativeOnly)
         }
-        return WatermarkFormatter.coordinateString(coordinate)
+        return WatermarkFormatter.coordinateString(
+            administrativeOnly ? coordinate.roundedApproximate() : coordinate,
+            approximate: administrativeOnly
+        )
     }
 
     static func geocodeAddress(
@@ -297,7 +370,11 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         }
     }
 
-    private static func assembleAddress(fields: AddressFields, specificName: String?) -> String {
+    private static func assembleAddress(
+        fields: AddressFields,
+        specificName: String?,
+        administrativeOnly: Bool = false
+    ) -> String {
         var result = ""
         var knownSegments: [String] = []
 
@@ -320,6 +397,11 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         }
 
         appendKnown(fields.subLocality)
+
+        if administrativeOnly {
+            return result.isEmpty ? "未知位置" : result
+        }
+
         appendKnown(fields.thoroughfare)
         appendKnown(fields.subThoroughfare)
 
