@@ -9,7 +9,7 @@ enum AppMode {
     case review
 }
 
-enum AnnotationTool: Equatable {
+enum AnnotationTool: String, Hashable, Equatable {
     case idle
     case marker
     case text

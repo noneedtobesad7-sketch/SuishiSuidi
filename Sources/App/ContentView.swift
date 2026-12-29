@@ -14,7 +14,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            GalleryWallBackground()
+            Color.black.ignoresSafeArea()
 
             switch editor.mode {
             case .camera:
@@ -46,21 +46,17 @@ struct ContentView: View {
             if editor.isSaving {
                 Color.black.opacity(0.4).ignoresSafeArea()
                 ProgressView("保存中…")
-                    .padding()
-                    .background(
-                        .ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
+                    .padding(20)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
             }
 
             if let toast = editor.toast {
                 VStack {
                     Text(toast)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.78), in: Capsule())
+                        .glassEffect(.regular, in: .capsule)
                         .padding(.top, 18)
                     Spacer()
                 }
@@ -83,9 +79,13 @@ struct ContentView: View {
                 },
                 focus: focus
             )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingFormatSheet) {
             FormatEditorView(editor: editor)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .alert(
             "出错了",
