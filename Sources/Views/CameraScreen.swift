@@ -28,6 +28,10 @@ struct CameraScreen: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
+    static var isUISnapshot: Bool {
+        ProcessInfo.processInfo.arguments.contains("-uiSnapshot")
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -108,7 +112,9 @@ struct CameraScreen: View {
 
     private var previewLayer: some View {
         ZStack {
-            OrbLensBackground(motion: orbMotion) {
+            if CameraScreen.isUISnapshot {
+                SnapshotCameraBackground()
+            } else {
                 CameraPreviewView(
                     session: camera.session,
                     onTap: { layerPoint, devicePoint in
@@ -140,9 +146,9 @@ struct CameraScreen: View {
                     .transition(.opacity)
             }
 
-            if !camera.isAuthorized {
+            if !CameraScreen.isUISnapshot && !camera.isAuthorized {
                 permissionOverlay
-            } else if !camera.isReady {
+            } else if !CameraScreen.isUISnapshot && !camera.isReady {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
@@ -291,7 +297,7 @@ struct CameraScreen: View {
                 GlassBeadShutter(
                     location: location,
                     motion: orbMotion,
-                    enabled: camera.isReady && !camera.isCapturing,
+                    enabled: (CameraScreen.isUISnapshot || camera.isReady) && !camera.isCapturing,
                     action: onCapture
                 )
                 .position(center)
@@ -555,6 +561,29 @@ private struct FocusCross: Shape {
         path.move(to: CGPoint(x: rect.midX + gap, y: rect.midY))
         path.addLine(to: CGPoint(x: rect.midX + gap + arm, y: rect.midY))
         return path
+    }
+}
+
+private struct SnapshotCameraBackground: View {
+    var body: some View {
+        LinearGradient(
+            colors: [
+                Color(red: 0.72, green: 0.38, blue: 0.28),
+                Color(red: 0.86, green: 0.55, blue: 0.32),
+                Color(red: 0.45, green: 0.28, blue: 0.22)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .overlay(alignment: .topTrailing) {
+            Rectangle()
+                .fill(Color(red: 0.95, green: 0.78, blue: 0.42))
+                .frame(width: 120, height: 180)
+                .padding(.top, 80)
+                .padding(.trailing, 24)
+        }
+        .ignoresSafeArea()
+        .accessibilityIdentifier("snapshot-camera-background")
     }
 }
 

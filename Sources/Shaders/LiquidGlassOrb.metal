@@ -1,8 +1,8 @@
 //
 // LiquidGlassOrb.metal
 //
-// See-through liquid-glass shutter. The camera preview is sampled through
-// the sphere, then lightly brightened. Soft light bands stay luminous.
+// Translucent glass shutter drawn with SwiftUI colorEffect on the orb's
+// own frame. The camera preview stays visible behind the orb.
 // Specular and rim stay in screen space and do not rotate with the drag.
 //
 // Adapted from:
@@ -15,7 +15,6 @@
 //
 
 #include <metal_stdlib>
-#include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
 static inline float3 rotateByQuat(float3 v, float4 q) {
@@ -35,7 +34,6 @@ static inline float3 bandTint(float warmth, float3 lightColor, float lane) {
     return mix(cool, base, 0.72) * mix(float3(1.0), lightColor, 0.28);
 }
 
-// Smooth 3D bands. Uses direction components directly so there is no atan seam.
 static inline float3 luminousBands(float3 direction, float time, float warmth, float3 lightColor) {
     float3 color = float3(0.0);
     for (int i = 0; i < 3; i++) {
@@ -49,11 +47,10 @@ static inline float3 luminousBands(float3 direction, float time, float warmth, f
     return color;
 }
 
-static inline half4 shadeGlass(
+[[ stitchable ]] half4 liquidGlassOrb(
     float2 position,
-    half4 background,
-    float2 orbCenter,
-    float orbRadius,
+    half4 currentColor,
+    float2 size,
     float4 rotation,
     float2 lightDir,
     float time,
@@ -62,11 +59,11 @@ static inline half4 shadeGlass(
     float rippleAge,
     float3 lightColor
 ) {
-    float2 delta = position - orbCenter;
-    float2 uv = delta / max(orbRadius, 1.0);
+    float2 safeSize = max(size, float2(1.0));
+    float2 uv = (position / safeSize) * 2.0 - 1.0;
     float radius = length(uv);
-    if (radius > 1.04) {
-        return background;
+    if (radius > 1.02) {
+        return half4(0.0h);
     }
 
     float ripple = 0.0;
@@ -76,7 +73,7 @@ static inline half4 shadeGlass(
         ripple = exp(-pow(radius - waveR, 2.0) * 42.0) * exp(-prog * 2.2);
     }
 
-    float edge = smoothstep(1.04, 0.96, radius);
+    float edge = smoothstep(1.02, 0.94, radius);
     float rr = min(radius, 0.999);
     float z = sqrt(max(0.0, 1.0 - rr * rr));
     float3 normal = float3(uv.x, uv.y, z);
@@ -86,70 +83,23 @@ static inline half4 shadeGlass(
     sun = sunLen > 0.0001 ? sun / sunLen : float2(0.25, -0.85);
     float3 sunDir = normalize(float3(sun.x, sun.y, 0.62));
 
-    float3 scene = float3(background.rgb);
-    // Slightly brighten the refracted preview. Never replace it with a dark body.
-    float3 color = scene * 1.10 + float3(0.035);
-
     float3 rolled = rotateByQuat(normal, rotation);
     float3 bands = luminousBands(rolled, time, warmth, lightColor);
-    color += bands * 0.28 * edge;
 
     float facing = saturate(dot(normal, sunDir));
-    color += lightColor * facing * 0.10 * sunIntensity * edge;
-
     float spec = pow(saturate(dot(normal, sunDir)), 48.0) * (0.85 + 0.35 * sunIntensity);
-    color += lightColor * spec * edge;
+    float rim = smoothstep(0.72, 0.92, radius) * (1.0 - smoothstep(0.96, 1.02, radius));
 
-    float rim = smoothstep(0.78, 0.94, radius) * (1.0 - smoothstep(0.97, 1.04, radius));
-    float3 rimTint = mix(float3(0.92), lightColor, 0.35 + 0.45 * facing);
-    color += rimTint * rim * (0.28 + 0.42 * facing);
+    float3 glass = float3(0.92, 0.95, 1.0) * (0.10 + 0.16 * (1.0 - z));
+    glass += bands * 0.34;
+    glass += lightColor * facing * 0.12 * sunIntensity;
+    glass += lightColor * spec;
+    glass += mix(float3(0.95), lightColor, 0.4) * rim * (0.35 + 0.4 * facing);
+    glass += lightColor * ripple * 0.28;
+    glass = clamp(glass, float3(0.0), float3(1.0));
 
-    color += lightColor * ripple * 0.25;
-    color = clamp(color, float3(0.0), float3(1.35));
-    color = min(color, float3(1.0));
-
-    half3 outRGB = half3(mix(scene, color, edge));
-    return half4(outRGB, background.a);
-}
-
-[[ stitchable ]] half4 liquidGlassOrb(
-    float2 position,
-    SwiftUI::Layer layer,
-    float2 orbCenter,
-    float orbRadius,
-    float4 rotation,
-    float2 lightDir,
-    float time,
-    float sunIntensity,
-    float warmth,
-    float rippleAge,
-    float3 lightColor
-) {
-    float2 delta = position - orbCenter;
-    float radius = length(delta) / max(orbRadius, 1.0);
-    half4 background = layer.sample(position);
-    if (radius > 1.04) {
-        return background;
-    }
-
-    float rr = min(radius, 0.999);
-    float z = sqrt(max(0.0, 1.0 - rr * rr));
-    float2 uv = delta / max(orbRadius, 1.0);
-    float magnify = 0.78 + 0.10 * z;
-    float2 samplePos = orbCenter + uv * orbRadius * magnify + float2(uv.x, uv.y) * orbRadius * 0.04;
-    half4 refracted = layer.sample(samplePos);
-
-    return shadeGlass(
-        position,
-        refracted,
-        orbCenter,
-        orbRadius,
-        rotation,
-        lightDir,
-        time,
-        sunIntensity,
-        warmth,
-        rippleAge,
-        lightColor
-    );
+    // Low alpha keeps the camera preview visible through the orb.
+    float alpha = edge * (0.28 + 0.34 * rim + 0.22 * spec + 0.10 * length(bands));
+    alpha = clamp(alpha, 0.0, 0.82);
+    return half4(half3(glass) * half(alpha), half(alpha));
 }

@@ -20,12 +20,16 @@ struct GlassBeadShutter: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: scenePhase != .active)) { timeline in
-            Color.clear
-                .frame(width: beadSize, height: beadSize)
-                .contentShape(Circle())
-                .task(id: timeline.date) {
-                    publish(at: timeline.date)
-                }
+            LiquidGlassOrbView(
+                motion: motion,
+                time: timeline.date.timeIntervalSince(appearedAt)
+            )
+            .frame(width: beadSize, height: beadSize)
+            .clipShape(Circle())
+            .contentShape(Circle())
+            .task(id: timeline.date) {
+                publish(at: timeline.date)
+            }
         }
         .frame(width: beadSize, height: beadSize)
         .scaleEffect(pressed ? 0.94 : 1)

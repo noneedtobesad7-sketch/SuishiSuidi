@@ -10,11 +10,11 @@ on:
       prerelease_tag:
         description: Pre-release tag
         type: string
-        default: v0.6.0-beta.11
+        default: v0.6.0-beta.12
       prerelease_name:
         description: Pre-release title
         type: string
-        default: 随时随地 v0.6.0 beta 11
+        default: 随时随地 v0.6.0 beta 12
   push:
     branches:
       - main
@@ -62,8 +62,8 @@ jobs:
       - name: Compile liquid glass orb Metal shader
         run: |
           set -euo pipefail
-          xcrun -sdk iphoneos metal -c Sources/Shaders/LiquidGlassOrbSnapshot.metal -o /tmp/LiquidGlassOrbSnapshot.air
-          ls -l /tmp/LiquidGlassOrbSnapshot.air
+          xcrun -sdk iphoneos metal -c Sources/Shaders/LiquidGlassOrb.metal -o /tmp/LiquidGlassOrb.air
+          ls -l /tmp/LiquidGlassOrb.air
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -95,18 +95,34 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
-      - name: Render liquid glass orb snapshots
+      - name: Snapshot real camera screen on iOS simulator
         run: |
           set -euo pipefail
-          swift scripts/render-liquid-orb.swift Sources/Shaders/LiquidGlassOrbSnapshot.metal orb-snapshots
-          ls -l orb-snapshots
+          DEVICE=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ && /Shutdown|Booted/ {print $2; exit}')
+          if [[ -z "$DEVICE" ]]; then
+            echo "No available iPhone simulator"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          xcrun simctl boot "$DEVICE" || true
+          xcodebuild \
+            -project Suishisuidi.xcodeproj \
+            -scheme Suishisuidi \
+            -destination "platform=iOS Simulator,id=$DEVICE" \
+            -derivedDataPath sim-build \
+            CODE_SIGNING_ALLOWED=NO \
+            SNAPSHOT_DIR="$PWD/app-snapshots" \
+            test | tee sim-test.log
+          python3 scripts/check-camera-snapshot.py app-snapshots/camera-screen.png
 
-      - name: Upload liquid glass orb snapshots
+      - name: Upload camera screen snapshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: liquid-glass-orb-snapshots
-          path: orb-snapshots/*.png
+          name: camera-screen-snapshots
+          path: |
+            app-snapshots/*.png
+            sim-test.log
           if-no-files-found: ignore
 
       - name: Resolve package identity
