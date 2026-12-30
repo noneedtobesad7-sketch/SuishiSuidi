@@ -114,7 +114,7 @@ static inline float3 sampleInterior(float3 direction, float time, float warmth, 
     return color / (1.0 + color * 0.35);
 }
 
-static inline float3 shadeOrb(float2 point, constant OrbUniforms &u, float radiusLimit) {
+static inline float3 shadeOrb(float2 point, OrbUniforms u, float radiusLimit) {
     float radius = length(point);
     float clamped = min(radius, 0.999);
     float depth = sqrt(max(0.0, 1.0 - clamped * clamped));
@@ -165,7 +165,7 @@ static inline float3 shadeOrb(float2 point, constant OrbUniforms &u, float radiu
     return color;
 }
 
-static inline half4 renderOrb(float2 position, constant OrbUniforms &u) {
+static inline half4 renderOrb(float2 position, OrbUniforms u) {
     float2 size = max(u.size, float2(1.0));
     float surfaceR = min(size.x, size.y) * 0.5;
     float breath = 0.018 * sin(u.time * 0.72);
@@ -264,6 +264,7 @@ vertex OrbVertexOut orb_vertex(uint vid [[vertex_id]]) {
 }
 
 fragment float4 orb_fragment(OrbVertexOut in [[stage_in]], constant OrbUniforms &u [[buffer(0)]]) {
-    half4 shaded = renderOrb(in.uv * u.size, u);
+    OrbUniforms local = u;
+    half4 shaded = renderOrb(in.uv * local.size, local);
     return float4(shaded);
 }
