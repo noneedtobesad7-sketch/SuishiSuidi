@@ -1,105 +1,51 @@
 import SwiftUI
 import UIKit
 
-enum ShutterBeadStyle: String, CaseIterable, Identifiable {
-    case clear
-    case frosted
-    case tinted
-    case marble
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .clear: return "透明"
-        case .frosted: return "磨砂"
-        case .tinted: return "淡彩"
-        case .marble: return "花芯"
-        }
-    }
-
-    func next(step: Int) -> ShutterBeadStyle {
-        let all = Self.allCases
-        guard let index = all.firstIndex(of: self) else { return .clear }
-        let next = (index + step + all.count * 4) % all.count
-        return all[next]
-    }
-}
-
 struct GlassBeadShutter: View {
     @ObservedObject var location: LocationService
     let enabled: Bool
     let action: () -> Void
 
     @StateObject private var lighting = SunLightingController()
-    @AppStorage("shutterBeadStyle") private var styleRaw = ShutterBeadStyle.clear.rawValue
+    @StateObject private var spin = BeadSpinController()
     @State private var pressed = false
-    @State private var styleLabelVisible = false
-    @State private var styleLabelTask: Task<Void, Never>?
+    @State private var dragMoved = false
     @Environment(\.scenePhase) private var scenePhase
 
     private let beadSize: CGFloat = 106
 
-    private var style: ShutterBeadStyle {
-        ShutterBeadStyle(rawValue: styleRaw) ?? .clear
-    }
-
     var body: some View {
         let light = lighting.state
-        ZStack {
-            contactShadow(light)
-            causticSpot(light)
-            bead(light)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spin.isCoasting)) { timeline in
+            bead(light, angle: spin.displayedAngle(at: timeline.date))
                 .scaleEffect(pressed ? 0.94 : 1)
                 .animation(.spring(response: 0.28, dampingFraction: 0.55), value: pressed)
-                .animation(.snappy(duration: 0.28), value: styleRaw)
-
-            if styleLabelVisible {
-                Text(style.title)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .glassEffect(.regular, in: .capsule)
-                    .offset(y: -78)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                    .allowsHitTesting(false)
-            }
         }
-        .frame(width: 148, height: 168)
+        .frame(width: beadSize, height: beadSize)
         .contentShape(Circle())
         .opacity(enabled ? 1 : 0.5)
         .gesture(shutterGesture)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("拍照")
-        .accessibilityValue(style.title)
-        .accessibilityHint("左右滑动可切换玻璃珠样式")
+        .accessibilityHint("拖动可以转动玻璃珠，轻点拍照")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             guard enabled else { return }
             action()
-        }
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment:
-                cycleStyle(step: 1)
-            case .decrement:
-                cycleStyle(step: -1)
-            @unknown default:
-                break
-            }
         }
         .onAppear {
             lighting.start(location: location)
         }
         .onDisappear {
             lighting.stop()
-            styleLabelTask?.cancel()
+            spin.stop()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 lighting.start(location: location)
             } else if phase == .background {
                 lighting.stop()
+                spin.stop()
             }
         }
         .onChange(of: location.coordinate) { _, _ in
@@ -109,81 +55,44 @@ struct GlassBeadShutter: View {
 
     private var shutterGesture: some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { _ in
+            .onChanged { value in
                 guard enabled else { return }
-                if !pressed {
-                    pressed = true
+                pressed = true
+                let distance = hypot(value.translation.width, value.translation.height)
+                if distance > 8 {
+                    dragMoved = true
+                    spin.drag(to: value.location, center: CGPoint(x: beadSize / 2, y: beadSize / 2))
                 }
             }
             .onEnded { value in
                 pressed = false
                 guard enabled else { return }
-                let dx = value.translation.width
-                let dy = value.translation.height
-                if abs(dx) >= 34, abs(dx) > abs(dy) * 1.15 {
-                    cycleStyle(step: dx < 0 ? 1 : -1)
+                let distance = hypot(value.translation.width, value.translation.height)
+                if dragMoved || distance > 12 {
+                    spin.endDrag()
+                    dragMoved = false
                     return
                 }
-                if hypot(dx, dy) <= 14 {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    action()
-                }
+                dragMoved = false
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                action()
             }
     }
 
-    private func cycleStyle(step: Int) {
-        let next = style.next(step: step)
-        styleRaw = next.rawValue
-        UISelectionFeedbackGenerator().selectionChanged()
-        withAnimation(.snappy(duration: 0.22)) {
-            styleLabelVisible = true
-        }
-        styleLabelTask?.cancel()
-        styleLabelTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) {
-                styleLabelVisible = false
-            }
-        }
-    }
-
-    private func contactShadow(_ light: SunLightState) -> some View {
-        Ellipse()
-            .fill(Color.black.opacity(min(0.55, light.shadowOpacity + 0.12)))
-            .frame(
-                width: 78 + abs(light.shadowOffset.width) * 0.55,
-                height: 18 + light.shadowBlur * 0.24
-            )
-            .blur(radius: light.shadowBlur)
-            .offset(
-                x: light.shadowOffset.width * 1.15,
-                y: 54 + light.shadowOffset.height * 0.45
-            )
-            .allowsHitTesting(false)
-    }
-
-    private func causticSpot(_ light: SunLightState) -> some View {
-        Ellipse()
-            .fill(Color.white.opacity(0.55 * light.intensity))
-            .frame(width: 24, height: 11)
-            .blur(radius: 2.2)
-            .offset(
-                x: light.shadowOffset.width * 0.85,
-                y: 58 + max(0, light.shadowOffset.height) * 0.35
-            )
-            .blendMode(.plusLighter)
-            .allowsHitTesting(false)
-    }
-
-    private func bead(_ light: SunLightState) -> some View {
+    private func bead(_ light: SunLightState, angle: Double) -> some View {
         let lightAngle = Double(atan2(light.lightY, light.lightX)) * 180 / .pi
         let travel = beadSize * 0.30
 
         return ZStack {
-            styleBody(light)
+            Circle()
+                .fill(Color.white.opacity(0.02))
+                .glassEffect(.clear, in: .circle)
 
-            // Spherical shading: lit side stays open, far side darkens.
+            // Interior detail rotates with the finger. Lighting stays fixed to the sun.
+            beadInterior
+                .rotationEffect(.radians(angle))
+                .clipShape(Circle())
+
             Circle()
                 .fill(
                     RadialGradient(
@@ -191,7 +100,7 @@ struct GlassBeadShutter: View {
                             Color.white.opacity(0.10 * light.intensity),
                             Color.clear,
                             Color.black.opacity(0.10),
-                            Color.black.opacity(style == .marble ? 0.42 : 0.30)
+                            Color.black.opacity(0.30)
                         ],
                         center: UnitPoint(
                             x: 0.5 + light.lightX * 0.28,
@@ -222,7 +131,6 @@ struct GlassBeadShutter: View {
                 )
                 .blendMode(.overlay)
 
-            // Fresnel rim: darker glass edge, brighter on the sun side.
             Circle()
                 .strokeBorder(
                     AngularGradient(
@@ -243,7 +151,6 @@ struct GlassBeadShutter: View {
                 .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.8)
                 .padding(2.2)
 
-            // Soft secondary reflection on the opposite inner edge.
             Ellipse()
                 .fill(Color.white.opacity(0.28 * light.intensity))
                 .frame(width: 28, height: 12)
@@ -251,7 +158,6 @@ struct GlassBeadShutter: View {
                 .offset(x: -light.lightX * travel, y: -light.lightY * travel)
                 .blendMode(.plusLighter)
 
-            // Bright specular that tracks the sun.
             Ellipse()
                 .fill(Color.white.opacity(0.98))
                 .frame(width: 16, height: 9)
@@ -270,69 +176,117 @@ struct GlassBeadShutter: View {
         .clipShape(Circle())
     }
 
-    @ViewBuilder
-    private func styleBody(_ light: SunLightState) -> some View {
-        switch style {
-        case .clear:
+    private var beadInterior: some View {
+        ZStack {
             Circle()
-                .fill(Color.white.opacity(0.02))
-                .glassEffect(.clear, in: .circle)
-        case .frosted:
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
+                .padding(16)
             Circle()
-                .fill(Color.white.opacity(0.16))
-                .glassEffect(.regular, in: .circle)
-            Circle()
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                .padding(30)
+
+            Capsule()
                 .fill(Color.white.opacity(0.10))
-                .blur(radius: 1.2)
-        case .tinted:
-            Circle()
-                .fill(light.color.opacity(0.16))
-                .glassEffect(.clear, in: .circle)
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            light.color.opacity(0.22),
-                            light.color.opacity(0.08),
-                            Color.clear
-                        ],
-                        center: .center,
-                        startRadius: 2,
-                        endRadius: 50
+                .frame(width: 62, height: 1.2)
+                .offset(y: -8)
+            Capsule()
+                .fill(Color.black.opacity(0.10))
+                .frame(width: 48, height: 1)
+                .offset(y: 14)
+
+            ForEach(0..<7, id: \.self) { index in
+                Circle()
+                    .fill(Color.white.opacity(index.isMultiple(of: 2) ? 0.22 : 0.12))
+                    .frame(width: index.isMultiple(of: 3) ? 3.2 : 2.2, height: index.isMultiple(of: 3) ? 3.2 : 2.2)
+                    .offset(
+                        x: CGFloat(cos(Double(index) * 0.9)) * 22,
+                        y: CGFloat(sin(Double(index) * 1.3)) * 18
                     )
-                )
-        case .marble:
-            Circle()
-                .fill(Color.white.opacity(0.18))
-                .glassEffect(.clear, in: .circle)
-            marbleSwirl(light)
+            }
+        }
+        .frame(width: beadSize, height: beadSize)
+    }
+}
+
+@MainActor
+final class BeadSpinController: ObservableObject {
+    @Published private(set) var isCoasting = false
+    @Published private(set) var liveAngle: Double = 0
+
+    private var angle: Double = 0
+    private var velocity: Double = 0
+    private var lastDragAngle: Double?
+    private var lastDragTime: Date?
+    private var coastStart: Date?
+    private var coastAngle: Double = 0
+    private var coastVelocity: Double = 0
+    private var lastHapticStep = 0
+
+    func displayedAngle(at date: Date) -> Double {
+        guard isCoasting, let coastStart else { return liveAngle }
+        let elapsed = date.timeIntervalSince(coastStart)
+        let decay = 2.4
+        // Integral of v0 * e^(-decay * t)
+        return coastAngle + coastVelocity / decay * (1 - exp(-decay * elapsed))
+    }
+
+    func drag(to point: CGPoint, center: CGPoint) {
+        isCoasting = false
+        coastStart = nil
+        let current = atan2(point.y - center.y, point.x - center.x)
+        let now = Date()
+        if let lastDragAngle, let lastDragTime {
+            var delta = current - lastDragAngle
+            if delta > .pi { delta -= 2 * .pi }
+            if delta < -.pi { delta += 2 * .pi }
+            angle += delta
+            liveAngle = angle
+            let dt = max(now.timeIntervalSince(lastDragTime), 1.0 / 120.0)
+            velocity = delta / dt
+            tickIfNeeded()
+        }
+        lastDragAngle = current
+        lastDragTime = now
+    }
+
+    func endDrag() {
+        lastDragAngle = nil
+        lastDragTime = nil
+        let clamped = max(-18, min(18, velocity))
+        guard abs(clamped) > 0.35 else {
+            velocity = 0
+            isCoasting = false
+            return
+        }
+        coastAngle = angle
+        coastVelocity = clamped
+        coastStart = Date()
+        isCoasting = true
+        velocity = 0
+
+        let duration = min(1.6, abs(clamped) / 2.4)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard self.isCoasting, let coastStart = self.coastStart else { return }
+            self.angle = self.displayedAngle(at: Date())
+            self.liveAngle = self.angle
+            self.isCoasting = false
+            self.coastStart = nil
+            _ = coastStart
         }
     }
 
-    private func marbleSwirl(_ light: SunLightState) -> some View {
-        ZStack {
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.15, green: 0.55, blue: 0.95).opacity(0.85),
-                            Color(red: 0.95, green: 0.35, blue: 0.55).opacity(0.80),
-                            Color(red: 0.98, green: 0.78, blue: 0.22).opacity(0.75)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(width: 78, height: 18)
-                .rotationEffect(.degrees(Double(atan2(light.lightY, light.lightX)) * 180 / .pi + 28))
-                .blur(radius: 0.4)
+    func stop() {
+        isCoasting = false
+        coastStart = nil
+        velocity = 0
+        lastDragAngle = nil
+    }
 
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 54, height: 6)
-                .rotationEffect(.degrees(Double(atan2(light.lightY, light.lightX)) * 180 / .pi + 28))
-                .offset(y: -3)
-        }
-        .opacity(0.92)
+    private func tickIfNeeded() {
+        let step = Int((angle / (.pi / 7)).rounded(.towardZero))
+        guard step != lastHapticStep else { return }
+        lastHapticStep = step
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 }
