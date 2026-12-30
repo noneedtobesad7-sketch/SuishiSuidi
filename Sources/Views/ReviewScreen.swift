@@ -16,11 +16,10 @@ struct ReviewScreen: View {
     @State private var showShapeHelp = false
     @State private var showClearConfirm = false
     @State private var customColor: Color = .white
-    @State private var wipeProgress: CGFloat = 0.12
 
     var body: some View {
         ZStack {
-            FoggedGlassBackdrop(image: editor.capturedImage)
+            ClearGlassBackdrop(image: editor.capturedImage)
 
             if let image = editor.capturedImage {
                 VStack(spacing: 10) {
@@ -75,10 +74,6 @@ struct ReviewScreen: View {
         }
         .onAppear {
             customColor = editor.annotationColor.color
-            wipeProgress = 0.12
-            withAnimation(.easeOut(duration: 0.4)) {
-                wipeProgress = 1
-            }
         }
         .onChange(of: editor.annotationColor) { _, newValue in
             customColor = newValue.color
@@ -178,30 +173,9 @@ struct ReviewScreen: View {
         }
         .aspectRatio(image.size.width / max(image.size.height, 1), contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .mask {
-            WipedPhotoMask(progress: wipeProgress)
-        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
-            WipeEdgeDroplets(progress: wipeProgress)
-        }
-        .overlay {
-            wipeStreaks
-                .mask {
-                    WipedPhotoMask(progress: wipeProgress)
-                }
-                .allowsHitTesting(false)
-        }
-    }
-
-    private var wipeStreaks: some View {
-        Canvas { context, size in
-            for index in 0..<4 {
-                var streak = Path()
-                let y = size.height * (0.28 + CGFloat(index) * 0.14)
-                streak.move(to: CGPoint(x: size.width * 0.18, y: y))
-                streak.addLine(to: CGPoint(x: size.width * 0.82, y: y + 3))
-                context.stroke(streak, with: .color(.white.opacity(0.10)), lineWidth: 1.4)
-            }
+            GlassEngravedFrame(cornerRadius: 24)
         }
     }
 
