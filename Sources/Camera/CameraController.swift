@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CoreImage
+import CoreVideo
 import UIKit
 import Combine
 
@@ -50,7 +51,8 @@ final class CameraController: NSObject, ObservableObject {
     @Published var exposureBias: Float = 0
     @Published var minExposureBias: Float = -2
     @Published var maxExposureBias: Float = 2
-    @Published var lensballFrame: UIImage?
+    @Published var lensballPixelBuffer: CVPixelBuffer?
+    @Published var lensballFrameCount = 0
     @Published var isFocusLocked = false
 
     let session = AVCaptureSession()
@@ -549,16 +551,48 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         guard now.timeIntervalSince(lastLensballFrameAt) >= 1.0 / 12.0 else { return }
         lastLensballFrameAt = now
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard let owned = makeLensballBuffer(from: pixelBuffer) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lensballPixelBuffer = owned
+            self.lensballFrameCount += 1
+            if self.lensballFrameCount == 1 {
+                NSLog(
+                    "Lensball camera frame ready %dx%d",
+                    CVPixelBufferGetWidth(owned),
+                    CVPixelBufferGetHeight(owned)
+                )
+            }
+        }
+    }
 
+    private func makeLensballBuffer(from pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let longest = max(image.extent.width, image.extent.height)
-        let scale = longest > 0 ? min(1, 160 / longest) : 1
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let cgImage = lensballContext.createCGImage(scaled, from: scaled.extent) else { return }
-        let frame = UIImage(cgImage: cgImage)
-        DispatchQueue.main.async { [weak self] in
-            self?.lensballFrame = frame
-        }
+        let scale = longest > 0 ? min(1, 192 / longest) : 1
+        let scaled = image
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let normalized = scaled.transformed(
+            by: CGAffineTransform(translationX: -scaled.extent.origin.x, y: -scaled.extent.origin.y)
+        )
+        let width = max(Int(normalized.extent.width.rounded()), 1)
+        let height = max(Int(normalized.extent.height.rounded()), 1)
+        var output: CVPixelBuffer?
+        let attributes: [String: Any] = [
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            attributes as CFDictionary,
+            &output
+        )
+        guard status == kCVReturnSuccess, let output else { return nil }
+        lensballContext.render(normalized, to: output)
+        return output
     }
 }
 

@@ -10,11 +10,11 @@ on:
       prerelease_tag:
         description: Pre-release tag
         type: string
-        default: v0.6.0-beta.9
+        default: v0.6.0-beta.10
       prerelease_name:
         description: Pre-release title
         type: string
-        default: 随时随地 v0.6.0 beta 9
+        default: 随时随地 v0.6.0 beta 10
   push:
     branches:
       - main
@@ -59,6 +59,12 @@ jobs:
           xcodebuild -showsdks | grep -E 'iphoneos|iOS'
           swift --version
 
+      - name: Compile lensball Metal shader
+        run: |
+          set -euo pipefail
+          xcrun -sdk iphoneos metal -c Sources/Shaders/Lensball.metal -o /tmp/Lensball.air
+          ls -l /tmp/Lensball.air
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -88,6 +94,18 @@ jobs:
           name: xcodebuild-log
           path: build.log
           if-no-files-found: ignore
+
+      - name: Render lensball snapshot
+        run: |
+          set -euo pipefail
+          swift scripts/render-lensball.swift Sources/Shaders/Lensball.metal lensball-snapshot.png
+          ls -l lensball-snapshot.png
+
+      - name: Upload lensball snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: lensball-snapshot
+          path: lensball-snapshot.png
 
       - name: Resolve package identity
         run: |

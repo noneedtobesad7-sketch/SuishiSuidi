@@ -18,12 +18,31 @@ struct GlassBeadShutter: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !spin.isCoasting)) { timeline in
-            GlassBeadSceneView(
-                orientation: spin.displayedOrientation(at: timeline.date),
-                light: lighting.state,
-                frame: camera.lensballFrame,
-                interacting: pressed || spin.isCoasting || camera.lensballFrame != nil
-            )
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.85),
+                                        Color.white.opacity(0.18),
+                                        Color.black.opacity(0.35)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.4
+                            )
+                    }
+                LensballMetalView(
+                    orientation: spin.displayedOrientation(at: timeline.date),
+                    light: lighting.state,
+                    pixelBuffer: camera.lensballPixelBuffer,
+                    interacting: pressed || spin.isCoasting
+                )
+            }
             .frame(width: beadSize, height: beadSize)
             .clipShape(Circle())
             .scaleEffect(pressed ? 0.94 : 1)

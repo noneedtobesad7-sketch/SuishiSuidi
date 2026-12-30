@@ -489,17 +489,11 @@ private struct FocusReticle: View {
             let x = min(max(point.x, box / 2), geometry.size.width - box / 2)
             let y = min(max(point.y, box / 2), geometry.size.height - box / 2)
             ZStack {
-                CrosshairBrackets()
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                    .shadow(color: .black.opacity(0.55), radius: 1.2)
-                    .shadow(color: .white.opacity(0.35), radius: 3)
+                FocusCross()
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                    .shadow(color: .black.opacity(0.55), radius: 1.4)
                     .frame(width: box, height: box)
                     .scaleEffect(lockedIn ? 1 : 1.28)
-
-                CrosshairReticle()
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                    .shadow(color: .black.opacity(0.5), radius: 1)
-                    .frame(width: 18, height: 18)
 
                 if locked {
                     Text("锁定")
@@ -529,52 +523,19 @@ private struct FocusReticle: View {
     }
 }
 
-private struct CrosshairBrackets: Shape {
+private struct FocusCross: Shape {
     func path(in rect: CGRect) -> Path {
-        let arm: CGFloat = 14
-        let tick: CGFloat = 5
+        let arm: CGFloat = 16
+        let gap: CGFloat = 7
         var path = Path()
-
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
-
-        path.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
-
-        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
-
-        path.move(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
-
-        let midX = rect.midX
-        let midY = rect.midY
-        path.move(to: CGPoint(x: midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: midX, y: rect.minY + tick))
-        path.move(to: CGPoint(x: midX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: midX, y: rect.maxY - tick))
-        path.move(to: CGPoint(x: rect.minX, y: midY))
-        path.addLine(to: CGPoint(x: rect.minX + tick, y: midY))
-        path.move(to: CGPoint(x: rect.maxX, y: midY))
-        path.addLine(to: CGPoint(x: rect.maxX - tick, y: midY))
-        return path
-    }
-}
-
-private struct CrosshairReticle: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let midX = rect.midX
-        let midY = rect.midY
-        path.move(to: CGPoint(x: midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: midX, y: rect.maxY))
-        path.move(to: CGPoint(x: rect.minX, y: midY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: midY))
-        path.addEllipse(in: rect.insetBy(dx: 5, dy: 5))
+        path.move(to: CGPoint(x: rect.midX, y: rect.midY - gap - arm))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.midY - gap))
+        path.move(to: CGPoint(x: rect.midX, y: rect.midY + gap))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.midY + gap + arm))
+        path.move(to: CGPoint(x: rect.midX - gap - arm, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.midX - gap, y: rect.midY))
+        path.move(to: CGPoint(x: rect.midX + gap, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.midX + gap + arm, y: rect.midY))
         return path
     }
 }
