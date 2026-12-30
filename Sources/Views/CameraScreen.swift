@@ -120,8 +120,7 @@ struct CameraScreen: View {
                 editor: editor,
                 location: location,
                 onTapTime: onEditTime,
-                onTapLocation: onEditLocation,
-                onTapPreciseLocationHint: presentPreciseLocationPrompt
+                onTapLocation: onEditLocation
             )
 
             if let focusPoint, focusVisible {
@@ -437,7 +436,6 @@ private struct LiveWatermarkClock: View {
     @ObservedObject var location: LocationService
     let onTapTime: () -> Void
     let onTapLocation: () -> Void
-    let onTapPreciseLocationHint: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -455,12 +453,9 @@ private struct LiveWatermarkClock: View {
                         )
                     )
                     : "",
-                showsPreciseLocationHint: location.isReducedAccuracy
-                    && editor.locationOverride == nil,
                 bottomInset: 318,
                 onTapTime: onTapTime,
-                onTapLocation: onTapLocation,
-                onTapPreciseLocationHint: onTapPreciseLocationHint
+                onTapLocation: onTapLocation
             )
         }
     }
