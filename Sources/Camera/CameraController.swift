@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreImage
 import UIKit
 import Combine
 
@@ -49,11 +50,17 @@ final class CameraController: NSObject, ObservableObject {
     @Published var exposureBias: Float = 0
     @Published var minExposureBias: Float = -2
     @Published var maxExposureBias: Float = 2
+    @Published var lensballFrame: UIImage?
+    @Published var isFocusLocked = false
 
     let session = AVCaptureSession()
 
     private let photoOutput = AVCapturePhotoOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let videoQueue = DispatchQueue(label: "suishisuidi.camera.video")
     private let sessionQueue = DispatchQueue(label: "suishisuidi.camera.session")
+    private let lensballContext = CIContext(options: [.cacheIntermediates: false])
+    private var lastLensballFrameAt = Date.distantPast
     private var videoInput: AVCaptureDeviceInput?
     private var currentPosition: AVCaptureDevice.Position = .back
     private var isConfigured = false
@@ -144,6 +151,7 @@ final class CameraController: NSObject, ObservableObject {
                    connection.isVideoRotationAngleSupported(90) {
                     connection.videoRotationAngle = 90
                 }
+                self.configureVideoConnection()
                 self.resetDeviceControls(newDevice)
                 self.session.commitConfiguration()
                 self.configurePhotoConnection()
@@ -207,6 +215,41 @@ final class CameraController: NSObject, ObservableObject {
                 return
             }
             self.focusLockedUntil = Date().addingTimeInterval(2.4)
+            DispatchQueue.main.async {
+                self.isFocusLocked = false
+            }
+        }
+    }
+
+    func lockFocusAndExposure(at devicePoint: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoInput?.device else { return }
+            let point = CGPoint(
+                x: min(max(devicePoint.x, 0), 1),
+                y: min(max(devicePoint.y, 0), 1)
+            )
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = point
+                }
+                if device.isFocusModeSupported(.locked) {
+                    device.focusMode = .locked
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = point
+                }
+                if device.isExposureModeSupported(.locked) {
+                    device.exposureMode = .locked
+                }
+                device.unlockForConfiguration()
+            } catch {
+                return
+            }
+            self.focusLockedUntil = Date.distantFuture
+            DispatchQueue.main.async {
+                self.isFocusLocked = true
+            }
         }
     }
 
@@ -293,6 +336,14 @@ final class CameraController: NSObject, ObservableObject {
         }
         session.addOutput(photoOutput)
         photoOutput.maxPhotoQualityPrioritization = .balanced
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        videoOutput.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ]
+        videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
+        if session.canAddOutput(videoOutput) {
+            session.addOutput(videoOutput)
+        }
         if photoOutput.isResponsiveCaptureSupported {
             photoOutput.isResponsiveCaptureEnabled = true
         }
@@ -317,6 +368,7 @@ final class CameraController: NSObject, ObservableObject {
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
+        configureVideoConnection()
 
         resetDeviceControls(input.device)
 
@@ -324,6 +376,16 @@ final class CameraController: NSObject, ObservableObject {
         isConfigured = true
         configurePhotoConnection()
         publishDeviceState(input.device, position: currentPosition, resetFlash: true)
+    }
+
+    private func configureVideoConnection() {
+        guard let connection = videoOutput.connection(with: .video) else { return }
+        if connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
+        }
+        if connection.isVideoMirroringSupported {
+            connection.isVideoMirrored = currentPosition == .front
+        }
     }
 
     private func makeInput(for position: AVCaptureDevice.Position) -> AVCaptureDeviceInput? {
@@ -473,6 +535,29 @@ final class CameraController: NSObject, ObservableObject {
             if abs(self.zoomFactor - display) > 0.01 {
                 self.zoomFactor = display
             }
+        }
+    }
+}
+
+extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        let now = Date()
+        guard now.timeIntervalSince(lastLensballFrameAt) >= 1.0 / 12.0 else { return }
+        lastLensballFrameAt = now
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        let longest = max(image.extent.width, image.extent.height)
+        let scale = longest > 0 ? min(1, 160 / longest) : 1
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cgImage = lensballContext.createCGImage(scaled, from: scaled.extent) else { return }
+        let frame = UIImage(cgImage: cgImage)
+        DispatchQueue.main.async { [weak self] in
+            self?.lensballFrame = frame
         }
     }
 }

@@ -108,10 +108,24 @@ struct ReviewScreen: View {
     }
 
     private func imageArea(_ image: UIImage) -> some View {
+        GeometryReader { geometry in
+            let fitted = fittedPhotoSize(image.size, in: geometry.size)
+            photoStack(image)
+                .frame(width: fitted.width, height: fitted.height)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay {
+                    GlassEngravedFrame(cornerRadius: 24)
+                }
+                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func photoStack(_ image: UIImage) -> some View {
         ZStack {
             Image(uiImage: image)
                 .resizable()
-                .scaledToFit()
+                .scaledToFill()
 
             AnnotationRenderer(
                 annotations: editor.annotations,
@@ -171,12 +185,13 @@ struct ReviewScreen: View {
                 onTapLocation: onEditLocation
             )
         }
-        .aspectRatio(image.size.width / max(image.size.height, 1), contentMode: .fit)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-            GlassEngravedFrame(cornerRadius: 24)
-        }
+    }
+
+    private func fittedPhotoSize(_ imageSize: CGSize, in bounds: CGSize) -> CGSize {
+        let imageWidth = max(imageSize.width, 1)
+        let imageHeight = max(imageSize.height, 1)
+        let scale = min(bounds.width / imageWidth, bounds.height / imageHeight)
+        return CGSize(width: imageWidth * scale, height: imageHeight * scale)
     }
 
     private var glassToolbar: some View {

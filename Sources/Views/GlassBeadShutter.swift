@@ -4,6 +4,7 @@ import simd
 
 struct GlassBeadShutter: View {
     @ObservedObject var location: LocationService
+    @ObservedObject var camera: CameraController
     let enabled: Bool
     let action: () -> Void
 
@@ -20,7 +21,8 @@ struct GlassBeadShutter: View {
             GlassBeadSceneView(
                 orientation: spin.displayedOrientation(at: timeline.date),
                 light: lighting.state,
-                interacting: pressed || spin.isCoasting
+                frame: camera.lensballFrame,
+                interacting: pressed || spin.isCoasting || camera.lensballFrame != nil
             )
             .frame(width: beadSize, height: beadSize)
             .clipShape(Circle())

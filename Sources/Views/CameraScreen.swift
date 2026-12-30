@@ -18,6 +18,7 @@ struct CameraScreen: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var focusPoint: CGPoint?
     @State private var focusVisible = false
+    @State private var focusToken = 0
     @State private var lastHapticEV: Float = 0
     @State private var showPreciseLocationPrompt = false
     @State private var showExposureSlider = false
@@ -99,18 +100,17 @@ struct CameraScreen: View {
 
     private var previewLayer: some View {
         ZStack {
-            CameraPreviewView(session: camera.session) { layerPoint, devicePoint in
-                camera.focusAndExpose(at: devicePoint)
-                focusPoint = layerPoint
-                focusVisible = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                    if focusPoint == layerPoint {
-                        withAnimation(.easeOut(duration: 0.35)) {
-                            focusVisible = false
-                        }
-                    }
+            CameraPreviewView(
+                session: camera.session,
+                onTap: { layerPoint, devicePoint in
+                    camera.focusAndExpose(at: devicePoint)
+                    showFocus(at: layerPoint)
+                },
+                onLongPress: { layerPoint, devicePoint in
+                    camera.lockFocusAndExposure(at: devicePoint)
+                    showFocus(at: layerPoint)
                 }
-            }
+            )
 
             if editor.showGrid {
                 GridOverlay()
@@ -124,7 +124,7 @@ struct CameraScreen: View {
             )
 
             if let focusPoint, focusVisible {
-                FocusReticle(point: focusPoint)
+                FocusReticle(point: focusPoint, locked: camera.isFocusLocked, token: focusToken)
                     .transition(.opacity)
             }
 
@@ -278,6 +278,7 @@ struct CameraScreen: View {
 
                 GlassBeadShutter(
                     location: location,
+                    camera: camera,
                     enabled: camera.isReady && !camera.isCapturing,
                     action: onCapture
                 )
@@ -404,6 +405,20 @@ struct CameraScreen: View {
         return String(format: "%g×", rounded)
     }
 
+    private func showFocus(at point: CGPoint) {
+        focusPoint = point
+        focusVisible = true
+        focusToken += 1
+        let token = focusToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if focusToken == token {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    focusVisible = false
+                }
+            }
+        }
+    }
+
     private func hideFocus() {
         focusPoint = nil
         focusVisible = false
@@ -463,18 +478,104 @@ private struct LiveWatermarkClock: View {
 
 private struct FocusReticle: View {
     let point: CGPoint
+    let locked: Bool
+    let token: Int
+
+    @State private var lockedIn = false
 
     var body: some View {
         GeometryReader { geometry in
-            let box: CGFloat = 72
+            let box: CGFloat = 78
             let x = min(max(point.x, box / 2), geometry.size.width - box / 2)
             let y = min(max(point.y, box / 2), geometry.size.height - box / 2)
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .stroke(Color.yellow, lineWidth: 1.4)
-                .frame(width: box, height: box)
-                .position(x: x, y: y)
+            ZStack {
+                CrosshairBrackets()
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    .shadow(color: .black.opacity(0.55), radius: 1.2)
+                    .shadow(color: .white.opacity(0.35), radius: 3)
+                    .frame(width: box, height: box)
+                    .scaleEffect(lockedIn ? 1 : 1.28)
+
+                CrosshairReticle()
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                    .shadow(color: .black.opacity(0.5), radius: 1)
+                    .frame(width: 18, height: 18)
+
+                if locked {
+                    Text("锁定")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6), radius: 1)
+                        .offset(y: 48)
+                }
+            }
+            .position(x: x, y: y)
         }
         .allowsHitTesting(false)
+        .onAppear { snapLock() }
+        .onChange(of: token) { _, _ in
+            lockedIn = false
+            snapLock()
+        }
+    }
+
+    private func snapLock() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) {
+            lockedIn = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+}
+
+private struct CrosshairBrackets: Shape {
+    func path(in rect: CGRect) -> Path {
+        let arm: CGFloat = 14
+        let tick: CGFloat = 5
+        var path = Path()
+
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+
+        path.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+
+        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+
+        path.move(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+
+        let midX = rect.midX
+        let midY = rect.midY
+        path.move(to: CGPoint(x: midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: midX, y: rect.minY + tick))
+        path.move(to: CGPoint(x: midX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: midX, y: rect.maxY - tick))
+        path.move(to: CGPoint(x: rect.minX, y: midY))
+        path.addLine(to: CGPoint(x: rect.minX + tick, y: midY))
+        path.move(to: CGPoint(x: rect.maxX, y: midY))
+        path.addLine(to: CGPoint(x: rect.maxX - tick, y: midY))
+        return path
+    }
+}
+
+private struct CrosshairReticle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let midX = rect.midX
+        let midY = rect.midY
+        path.move(to: CGPoint(x: midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: midX, y: rect.maxY))
+        path.move(to: CGPoint(x: rect.minX, y: midY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: midY))
+        path.addEllipse(in: rect.insetBy(dx: 5, dy: 5))
+        return path
     }
 }
 
