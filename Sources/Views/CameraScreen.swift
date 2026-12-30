@@ -23,6 +23,8 @@ struct CameraScreen: View {
     @State private var showPreciseLocationPrompt = false
     @State private var showExposureSlider = false
     @Namespace private var glassNamespace
+    @State private var orbMotion = OrbMotionModel()
+    @State private var orbZoomRadius: CGFloat = 132
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
@@ -32,6 +34,11 @@ struct CameraScreen: View {
 
             previewLayer
                 .ignoresSafeArea()
+                .onPreferenceChange(OrbFrameKey.self) { frame in
+                    guard frame != .zero else { return }
+                    orbMotion.center = CGPoint(x: frame.midX, y: frame.midY)
+                    orbMotion.radius = min(frame.width, frame.height) / 2
+                }
 
             VStack(spacing: 12) {
                 topBar
@@ -50,6 +57,7 @@ struct CameraScreen: View {
             .padding(.top, 8)
             .padding(.bottom, 10)
         }
+        .coordinateSpace(name: "camera")
         .onAppear {
             location.start()
             camera.start()
@@ -100,17 +108,19 @@ struct CameraScreen: View {
 
     private var previewLayer: some View {
         ZStack {
-            CameraPreviewView(
-                session: camera.session,
-                onTap: { layerPoint, devicePoint in
-                    camera.focusAndExpose(at: devicePoint)
-                    showFocus(at: layerPoint)
-                },
-                onLongPress: { layerPoint, devicePoint in
-                    camera.lockFocusAndExposure(at: devicePoint)
-                    showFocus(at: layerPoint)
-                }
-            )
+            OrbLensBackground(motion: orbMotion) {
+                CameraPreviewView(
+                    session: camera.session,
+                    onTap: { layerPoint, devicePoint in
+                        camera.focusAndExpose(at: devicePoint)
+                        showFocus(at: layerPoint)
+                    },
+                    onLongPress: { layerPoint, devicePoint in
+                        camera.lockFocusAndExposure(at: devicePoint)
+                        showFocus(at: layerPoint)
+                    }
+                )
+            }
 
             if editor.showGrid {
                 GridOverlay()
@@ -119,6 +129,8 @@ struct CameraScreen: View {
             LiveWatermarkClock(
                 editor: editor,
                 location: location,
+                center: orbMotion.center,
+                zoomRadius: orbZoomRadius,
                 onTapTime: onEditTime,
                 onTapLocation: onEditLocation
             )
@@ -278,6 +290,7 @@ struct CameraScreen: View {
 
                 GlassBeadShutter(
                     location: location,
+                    motion: orbMotion,
                     enabled: camera.isReady && !camera.isCapturing,
                     action: onCapture
                 )
@@ -285,6 +298,9 @@ struct CameraScreen: View {
             }
         }
         .frame(height: 268)
+        .onAppear {
+            orbZoomRadius = min(UIScreen.main.bounds.width * 0.38, 132)
+        }
     }
 
     private func arcItem<Content: View>(
@@ -448,12 +464,14 @@ struct CameraScreen: View {
 private struct LiveWatermarkClock: View {
     @ObservedObject var editor: EditorState
     @ObservedObject var location: LocationService
+    let center: CGPoint
+    let zoomRadius: CGFloat
     let onTapTime: () -> Void
     let onTapLocation: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            WatermarkOverlay(
+            ArcWatermarkOverlay(
                 timeText: WatermarkFormatter.timeString(
                     editor.timeOverride ?? context.date,
                     format: editor.timeFormat
@@ -467,7 +485,8 @@ private struct LiveWatermarkClock: View {
                         )
                     )
                     : "",
-                bottomInset: 318,
+                center: center,
+                zoomRadius: zoomRadius,
                 onTapTime: onTapTime,
                 onTapLocation: onTapLocation
             )

@@ -4,6 +4,7 @@ import simd
 
 struct GlassBeadShutter: View {
     @ObservedObject var location: LocationService
+    let motion: OrbMotionModel
     let enabled: Bool
     let action: () -> Void
 
@@ -18,21 +19,26 @@ struct GlassBeadShutter: View {
     private let beadSize: CGFloat = 106
 
     var body: some View {
-        let interacting = pressed || spin.isCoasting || rippleStartedAt != nil
-        TimelineView(.animation(minimumInterval: interacting ? 1.0 / 60.0 : 1.0 / 20.0, paused: scenePhase != .active)) { timeline in
-            LiquidGlassOrbView(
-                orientation: spin.displayedOrientation(at: timeline.date),
-                light: lighting.state,
-                time: timeline.date.timeIntervalSince(appearedAt),
-                rippleAge: rippleAge(at: timeline.date)
-            )
-            .frame(width: beadSize, height: beadSize)
-            .scaleEffect(pressed ? 0.94 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.55), value: pressed)
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: scenePhase != .active)) { timeline in
+            Color.clear
+                .frame(width: beadSize, height: beadSize)
+                .contentShape(Circle())
+                .task(id: timeline.date) {
+                    publish(at: timeline.date)
+                }
         }
         .frame(width: beadSize, height: beadSize)
-        .contentShape(Circle())
+        .scaleEffect(pressed ? 0.94 : 1)
+        .animation(.spring(response: 0.28, dampingFraction: 0.55), value: pressed)
         .opacity(enabled ? 1 : 0.5)
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(
+                    key: OrbFrameKey.self,
+                    value: geometry.frame(in: .named("camera"))
+                )
+            }
+        }
         .gesture(shutterGesture)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("拍照")
@@ -45,6 +51,7 @@ struct GlassBeadShutter: View {
         .onAppear {
             appearedAt = Date()
             lighting.start(location: location)
+            motion.radius = beadSize / 2
         }
         .onDisappear {
             lighting.stop()
@@ -61,11 +68,20 @@ struct GlassBeadShutter: View {
         .onChange(of: location.coordinate) { _, _ in
             lighting.refreshSolar(location: location)
         }
+        .onChange(of: lighting.state) { _, state in
+            motion.light = state
+        }
     }
 
-    private func rippleAge(at date: Date) -> Float {
-        guard let rippleStartedAt else { return -1 }
-        return Float(date.timeIntervalSince(rippleStartedAt))
+    private func publish(at date: Date) {
+        motion.orientation = spin.displayedOrientation(at: date)
+        motion.time = date.timeIntervalSince(appearedAt)
+        motion.light = lighting.state
+        if let rippleStartedAt {
+            motion.rippleAge = Float(date.timeIntervalSince(rippleStartedAt))
+        } else {
+            motion.rippleAge = -1
+        }
     }
 
     private var shutterGesture: some Gesture {
@@ -77,6 +93,7 @@ struct GlassBeadShutter: View {
                 if distance > 8 {
                     dragMoved = true
                     spin.drag(to: value.location, in: CGSize(width: beadSize, height: beadSize))
+                    motion.orientation = spin.liveOrientation
                 }
             }
             .onEnded { value in
@@ -101,6 +118,16 @@ struct GlassBeadShutter: View {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
             rippleStartedAt = nil
+        }
+    }
+}
+
+struct OrbFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero {
+            value = next
         }
     }
 }

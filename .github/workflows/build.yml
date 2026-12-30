@@ -10,11 +10,11 @@ on:
       prerelease_tag:
         description: Pre-release tag
         type: string
-        default: v0.6.0-beta.10
+        default: v0.6.0-beta.11
       prerelease_name:
         description: Pre-release title
         type: string
-        default: 随时随地 v0.6.0 beta 10
+        default: 随时随地 v0.6.0 beta 11
   push:
     branches:
       - main
@@ -62,8 +62,8 @@ jobs:
       - name: Compile liquid glass orb Metal shader
         run: |
           set -euo pipefail
-          xcrun -sdk iphoneos metal -c Sources/Shaders/LiquidGlassOrb.metal -o /tmp/LiquidGlassOrb.air
-          ls -l /tmp/LiquidGlassOrb.air
+          xcrun -sdk iphoneos metal -c Sources/Shaders/LiquidGlassOrbSnapshot.metal -o /tmp/LiquidGlassOrbSnapshot.air
+          ls -l /tmp/LiquidGlassOrbSnapshot.air
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -98,7 +98,7 @@ jobs:
       - name: Render liquid glass orb snapshots
         run: |
           set -euo pipefail
-          swift scripts/render-liquid-orb.swift Sources/Shaders/LiquidGlassOrb.metal orb-snapshots
+          swift scripts/render-liquid-orb.swift Sources/Shaders/LiquidGlassOrbSnapshot.metal orb-snapshots
           ls -l orb-snapshots
 
       - name: Upload liquid glass orb snapshots
