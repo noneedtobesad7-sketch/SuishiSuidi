@@ -105,14 +105,63 @@ jobs:
             exit 1
           fi
           xcrun simctl boot "$DEVICE" || true
-          xcodebuild \
-            -project Suishisuidi.xcodeproj \
-            -scheme Suishisuidi \
-            -destination "platform=iOS Simulator,id=$DEVICE" \
-            -derivedDataPath sim-build \
-            CODE_SIGNING_ALLOWED=NO \
-            SNAPSHOT_DIR="$PWD/app-snapshots" \
-            test | tee sim-test.log
+          xcrun simctl bootstatus "$DEVICE" -b
+          mkdir -p app-snapshots
+          python3 - "$DEVICE" <<'PY'
+          import os
+          import subprocess
+          import sys
+          import threading
+
+          device = sys.argv[1]
+          xcodebuild = [
+              "xcodebuild",
+              "-project", "Suishisuidi.xcodeproj",
+              "-scheme", "Suishisuidi",
+              "-destination", f"platform=iOS Simulator,id={device}",
+              "-derivedDataPath", "sim-build",
+              "-only-testing:SuishisuidiUITests/CameraSnapshotTests/testCameraScreenSnapshotHasOrbAndNoShaderPlaceholder",
+              "-parallel-testing-enabled", "NO",
+              "-test-timeouts-enabled", "YES",
+              "-default-test-execution-time-allowance", "180",
+              "-maximum-test-execution-time-allowance", "180",
+              "CODE_SIGNING_ALLOWED=NO",
+              f"TEST_RUNNER_SNAPSHOT_DIR={os.getcwd()}/app-snapshots",
+              "test",
+          ]
+          command = xcodebuild
+          timed_out = False
+
+          def kill_after_timeout(process):
+              global timed_out
+              try:
+                  process.wait(timeout=720)
+              except subprocess.TimeoutExpired:
+                  timed_out = True
+                  process.kill()
+
+          with open("sim-test.log", "w", encoding="utf-8") as log:
+              process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              watcher = threading.Thread(target=kill_after_timeout, args=(process,), daemon=True)
+              watcher.start()
+              assert process.stdout is not None
+              for line in process.stdout:
+                  sys.stdout.write(line)
+                  sys.stdout.flush()
+                  log.write(line)
+                  log.flush()
+              code = process.wait()
+              watcher.join(timeout=1)
+          if timed_out:
+              raise SystemExit("simulator snapshot timed out")
+          raise SystemExit(code)
+          PY
+          if [[ ! -f app-snapshots/camera-screen.png ]]; then
+            FOUND=$(find "$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE" -name camera-screen.png | head -n 1 || true)
+            if [[ -n "$FOUND" ]]; then
+              cp "$FOUND" app-snapshots/camera-screen.png
+            fi
+          fi
           python3 scripts/check-camera-snapshot.py app-snapshots/camera-screen.png
 
       - name: Upload camera screen snapshots

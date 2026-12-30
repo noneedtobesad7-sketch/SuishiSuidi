@@ -63,8 +63,12 @@ struct CameraScreen: View {
         }
         .coordinateSpace(name: "camera")
         .onAppear {
-            location.start()
-            camera.start()
+            if CameraScreen.isUISnapshot {
+                location.prepareUISnapshot()
+            } else {
+                location.start()
+                camera.start()
+            }
             zoomBase = camera.zoomFactor
         }
         .onDisappear {
@@ -75,6 +79,7 @@ struct CameraScreen: View {
             hideFocus()
         }
         .onChange(of: scenePhase) { _, newPhase in
+            guard !CameraScreen.isUISnapshot else { return }
             if newPhase == .active {
                 location.start()
                 camera.start()
@@ -476,27 +481,39 @@ private struct LiveWatermarkClock: View {
     let onTapLocation: () -> Void
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            ArcWatermarkOverlay(
-                timeText: WatermarkFormatter.timeString(
-                    editor.timeOverride ?? context.date,
-                    format: editor.timeFormat
-                ),
-                locationText: editor.displayedLocation(fallback: location.placeName),
-                coordinateText: editor.showCoordinates
-                    ? WatermarkFormatter.coordinateString(
-                        editor.displayedCoordinate(fallback: location.displayedCoordinate),
-                        approximate: editor.displayedCoordinatesAreApproximate(
-                            liveApproximate: location.coordinatesAreApproximate
-                        )
-                    )
-                    : "",
-                center: center,
-                zoomRadius: zoomRadius,
-                onTapTime: onTapTime,
-                onTapLocation: onTapLocation
-            )
+        Group {
+            if CameraScreen.isUISnapshot {
+                watermark(at: Date(timeIntervalSince1970: 1_798_675_200))
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    watermark(at: context.date)
+                }
+            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("snapshot-watermark")
+    }
+
+    private func watermark(at date: Date) -> some View {
+        ArcWatermarkOverlay(
+            timeText: WatermarkFormatter.timeString(
+                editor.timeOverride ?? date,
+                format: editor.timeFormat
+            ),
+            locationText: editor.displayedLocation(fallback: location.placeName),
+            coordinateText: editor.showCoordinates
+                ? WatermarkFormatter.coordinateString(
+                    editor.displayedCoordinate(fallback: location.displayedCoordinate),
+                    approximate: editor.displayedCoordinatesAreApproximate(
+                        liveApproximate: location.coordinatesAreApproximate
+                    )
+                )
+                : "",
+            center: center,
+            zoomRadius: zoomRadius,
+            onTapTime: onTapTime,
+            onTapLocation: onTapLocation
+        )
     }
 }
 

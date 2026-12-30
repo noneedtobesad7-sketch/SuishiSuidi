@@ -19,16 +19,25 @@ struct GlassBeadShutter: View {
     private let beadSize: CGFloat = 106
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: scenePhase != .active)) { timeline in
-            LiquidGlassOrbView(
-                motion: motion,
-                time: timeline.date.timeIntervalSince(appearedAt)
-            )
-            .frame(width: beadSize, height: beadSize)
-            .clipShape(Circle())
-            .contentShape(Circle())
-            .task(id: timeline.date) {
-                publish(at: timeline.date)
+        Group {
+            if CameraScreen.isUISnapshot {
+                LiquidGlassOrbView(motion: motion, time: 0)
+                    .frame(width: beadSize, height: beadSize)
+                    .clipShape(Circle())
+                    .contentShape(Circle())
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: scenePhase != .active)) { timeline in
+                    LiquidGlassOrbView(
+                        motion: motion,
+                        time: timeline.date.timeIntervalSince(appearedAt)
+                    )
+                    .frame(width: beadSize, height: beadSize)
+                    .clipShape(Circle())
+                    .contentShape(Circle())
+                    .task(id: timeline.date) {
+                        publish(at: timeline.date)
+                    }
+                }
             }
         }
         .frame(width: beadSize, height: beadSize)
@@ -45,6 +54,7 @@ struct GlassBeadShutter: View {
         }
         .gesture(shutterGesture)
         .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("snapshot-orb")
         .accessibilityLabel("拍照")
         .accessibilityHint("拖动可以转动玻璃珠，轻点拍照")
         .accessibilityAddTraits(.isButton)
@@ -54,14 +64,20 @@ struct GlassBeadShutter: View {
         }
         .onAppear {
             appearedAt = Date()
-            lighting.start(location: location)
             motion.radius = beadSize / 2
+            if CameraScreen.isUISnapshot {
+                motion.light = .fallback
+                motion.time = 0
+            } else {
+                lighting.start(location: location)
+            }
         }
         .onDisappear {
             lighting.stop()
             spin.stop()
         }
         .onChange(of: scenePhase) { _, phase in
+            guard !CameraScreen.isUISnapshot else { return }
             if phase == .active {
                 lighting.start(location: location)
             } else if phase == .background {

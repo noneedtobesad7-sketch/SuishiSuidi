@@ -3,12 +3,15 @@ import XCTest
 
 final class CameraSnapshotTests: XCTestCase {
     func testCameraScreenSnapshotHasOrbAndNoShaderPlaceholder() throws {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-uiSnapshot"]
         app.launch()
 
         let background = app.otherElements["snapshot-camera-background"]
         XCTAssertTrue(background.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["snapshot-orb"].waitForExistence(timeout: 4), "Orb is missing from the camera screen")
+        XCTAssertTrue(app.descendants(matching: .any)["snapshot-watermark"].waitForExistence(timeout: 4), "Curved watermark is missing from the camera screen")
 
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
@@ -27,10 +30,14 @@ final class CameraSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(stats.warmRatio, 0.15, "Camera background is missing")
         XCTAssertGreaterThan(stats.orbContrast, 8, "Orb area is missing from the camera screen")
 
-        let directory = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? NSTemporaryDirectory()
-        let output = URL(fileURLWithPath: directory).appendingPathComponent("camera-screen.png")
-        try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try screenshot.pngRepresentation.write(to: output)
+        let png = screenshot.pngRepresentation
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("camera-screen.png")
+        try png.write(to: temporary)
+        if let directory = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"], !directory.isEmpty {
+            let output = URL(fileURLWithPath: directory).appendingPathComponent("camera-screen.png")
+            try? FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? png.write(to: output)
+        }
     }
 
     private func pixelStats(_ image: CGImage) -> (placeholderRatio: Double, warmRatio: Double, orbContrast: Double) {
