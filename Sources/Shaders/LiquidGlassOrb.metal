@@ -97,7 +97,7 @@ static inline half4 shadeGlass(
     float facing = saturate(dot(normal, sunDir));
     color += lightColor * facing * 0.10 * sunIntensity * edge;
 
-    float spec = pow(saturate(dot(normal, sunDir)), 72.0) * (0.65 + 0.35 * sunIntensity);
+    float spec = pow(saturate(dot(normal, sunDir)), 48.0) * (0.85 + 0.35 * sunIntensity);
     color += lightColor * spec * edge;
 
     float rim = smoothstep(0.78, 0.94, radius) * (1.0 - smoothstep(0.97, 1.04, radius));

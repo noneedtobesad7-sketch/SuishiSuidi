@@ -202,10 +202,9 @@ for shot in shots {
 
     var dark = 0
     var lit = 0
-    var left = 0
-    var right = 0
-    var top = 0
-    var bottom = 0
+    var bestLuma = -1
+    var bestX = 0
+    var bestY = 0
     let cx = Int(orbCenter.x)
     let cy = Int(orbCenter.y)
     let inner = Int(orbRadius) - 10
@@ -221,16 +220,20 @@ for shot in shots {
             let luma = r + g + b
             if luma < 70 { dark += 1 }
             if luma > 140 { lit += 1 }
-            if x < cx - 12 { left += luma }
-            if x > cx + 12 { right += luma }
-            if y < cy - 12 { top += luma }
-            if y > cy + 12 { bottom += luma }
+            if luma > bestLuma {
+                bestLuma = luma
+                bestX = x
+                bestY = y
+            }
         }
     }
 
     let path = (outputDir as NSString).appendingPathComponent("\(shot.name).png")
     writePNG(pixels: &pixels, to: path)
-    print("\(shot.name): dark=\(dark) lit=\(lit) left=\(left) right=\(right) top=\(top) bottom=\(bottom)")
+    let highlight = SIMD2(Float(bestX) - orbCenter.x, Float(bestY) - orbCenter.y)
+    let sun = simd_normalize(shot.lightDir)
+    let alignment = simd_dot(simd_normalize(highlight), sun)
+    print("\(shot.name): dark=\(dark) lit=\(lit) highlight=(\(bestX),\(bestY)) alignment=\(alignment)")
 
     if dark > 80 {
         fputs("\(shot.name) has a dark region inside the orb\n", stderr)
@@ -240,16 +243,8 @@ for shot in shots {
         fputs("\(shot.name) is not bright enough to read as glass\n", stderr)
         failed = true
     }
-    if shot.lightDir.x < -0.4 && left <= right {
-        fputs("\(shot.name) highlight is not on the left sun side\n", stderr)
-        failed = true
-    }
-    if shot.lightDir.x > 0.4 && right <= left {
-        fputs("\(shot.name) highlight is not on the right sun side\n", stderr)
-        failed = true
-    }
-    if shot.lightDir.y < -0.4 && top <= bottom {
-        fputs("\(shot.name) highlight is not on the top sun side\n", stderr)
+    if alignment < 0.35 {
+        fputs("\(shot.name) highlight is not on the sun side\n", stderr)
         failed = true
     }
 }

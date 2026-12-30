@@ -102,10 +102,12 @@ jobs:
           ls -l orb-snapshots
 
       - name: Upload liquid glass orb snapshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: liquid-glass-orb-snapshots
           path: orb-snapshots/*.png
+          if-no-files-found: ignore
 
       - name: Resolve package identity
         run: |
