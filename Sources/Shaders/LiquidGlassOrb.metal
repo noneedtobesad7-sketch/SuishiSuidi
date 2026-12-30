@@ -90,16 +90,16 @@ static inline float3 luminousBands(float3 direction, float time, float warmth, f
     float spec = pow(saturate(dot(normal, sunDir)), 48.0) * (0.85 + 0.35 * sunIntensity);
     float rim = smoothstep(0.72, 0.92, radius) * (1.0 - smoothstep(0.96, 1.02, radius));
 
-    float3 glass = float3(0.92, 0.95, 1.0) * (0.10 + 0.16 * (1.0 - z));
-    glass += bands * 0.34;
-    glass += lightColor * facing * 0.12 * sunIntensity;
+    float3 glass = float3(0.96, 0.98, 1.0) * (0.42 + 0.28 * (1.0 - z));
+    glass += bands * 0.22;
+    glass += lightColor * facing * 0.10 * sunIntensity;
     glass += lightColor * spec;
-    glass += mix(float3(0.95), lightColor, 0.4) * rim * (0.35 + 0.4 * facing);
+    glass += mix(float3(1.0), lightColor, 0.35) * rim * (0.45 + 0.35 * facing);
     glass += lightColor * ripple * 0.28;
     glass = clamp(glass, float3(0.0), float3(1.0));
 
-    // Low alpha keeps the camera preview visible through the orb.
-    float alpha = edge * (0.28 + 0.34 * rim + 0.22 * spec + 0.10 * length(bands));
-    alpha = clamp(alpha, 0.0, 0.82);
+    // Keep the fill thin so the camera preview stays visible through the orb.
+    float alpha = edge * (0.16 + 0.28 * rim + 0.34 * spec + 0.08 * length(bands));
+    alpha = clamp(alpha, 0.0, 0.72);
     return half4(half3(glass) * half(alpha), half(alpha));
 }

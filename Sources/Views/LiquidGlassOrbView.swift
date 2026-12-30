@@ -27,7 +27,6 @@ struct LiquidGlassOrbView: View {
 
     var body: some View {
         ZStack {
-            fallbackGlass
             if OrbShaderAvailability.isAvailable {
                 GeometryReader { geometry in
                     let size = geometry.size
@@ -51,6 +50,8 @@ struct LiquidGlassOrbView: View {
                             )
                         )
                 }
+            } else {
+                fallbackGlass
             }
         }
         .clipShape(Circle())

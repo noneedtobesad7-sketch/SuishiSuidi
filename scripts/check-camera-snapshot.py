@@ -76,11 +76,52 @@ def main():
                 placeholder += 1
             if r > 120 and g > 60 and b < 120:
                 warm += 1
-    print(f"snapshot {width}x{height} placeholder={placeholder} warm={warm}")
+    bright = 0
+    for y, row in enumerate(rows):
+        if not (height * 0.50 < y < height * 0.68):
+            continue
+        for x in range(width):
+            i = x * channels
+            r, g, b = row[i], row[i + 1], row[i + 2]
+            if r > 220 and g > 220 and b > 220:
+                bright += 1
+
+    cx = width // 2
+    darkest = None
+    for y in range(int(height * 0.75), int(height * 0.95)):
+        red = rows[y][cx * channels]
+        if darkest is None or red < darkest[0]:
+            darkest = (red, y)
+    cy = darkest[1]
+    orb = []
+    background = []
+    radius = 50
+    for y in range(cy - radius, cy + radius + 1):
+        row = rows[y]
+        for x in range(cx - radius, cx + radius + 1):
+            if (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2:
+                i = x * channels
+                orb.append(0.2126 * row[i] + 0.7152 * row[i + 1] + 0.0722 * row[i + 2])
+        for x in range(40, 120):
+            i = x * channels
+            background.append(0.2126 * row[i] + 0.7152 * row[i + 1] + 0.0722 * row[i + 2])
+    orb.sort()
+    background.sort()
+    orb_median = orb[len(orb) // 2]
+    background_median = background[len(background) // 2]
+    dark_fraction = sum(1 for value in orb if value < 0.78 * background_median) / len(orb)
+    print(
+        f"snapshot {width}x{height} placeholder={placeholder} warm={warm} "
+        f"bright={bright} orb_ratio={orb_median / background_median:.3f} dark={dark_fraction:.3f}"
+    )
     if placeholder / total > 0.01:
         raise SystemExit("snapshot contains the yellow/red shader failure placeholder")
     if warm / total < 0.12:
         raise SystemExit("snapshot is missing the camera background")
+    if bright < 60:
+        raise SystemExit("snapshot is missing the curved watermark text")
+    if orb_median / background_median < 0.84 or dark_fraction > 0.40:
+        raise SystemExit("snapshot orb is not showing the camera background through the glass")
 
 
 if __name__ == "__main__":

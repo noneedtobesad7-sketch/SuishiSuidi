@@ -106,6 +106,7 @@ jobs:
           fi
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
+          trap 'xcrun simctl shutdown "$DEVICE" || true' EXIT
           mkdir -p app-snapshots
           python3 - "$DEVICE" <<'PY'
           import os

@@ -24,6 +24,7 @@ struct CameraScreen: View {
     @State private var showExposureSlider = false
     @Namespace private var glassNamespace
     @State private var orbMotion = OrbMotionModel()
+    @State private var orbCenter = CGPoint.zero
     @State private var orbZoomRadius: CGFloat = 132
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -40,8 +41,10 @@ struct CameraScreen: View {
                 .ignoresSafeArea()
                 .onPreferenceChange(OrbFrameKey.self) { frame in
                     guard frame != .zero else { return }
-                    orbMotion.center = CGPoint(x: frame.midX, y: frame.midY)
+                    let center = CGPoint(x: frame.midX, y: frame.midY)
+                    orbMotion.center = center
                     orbMotion.radius = min(frame.width, frame.height) / 2
+                    orbCenter = center
                 }
 
             VStack(spacing: 12) {
@@ -140,7 +143,7 @@ struct CameraScreen: View {
             LiveWatermarkClock(
                 editor: editor,
                 location: location,
-                center: orbMotion.center,
+                center: orbCenter,
                 zoomRadius: orbZoomRadius,
                 onTapTime: onEditTime,
                 onTapLocation: onEditLocation
