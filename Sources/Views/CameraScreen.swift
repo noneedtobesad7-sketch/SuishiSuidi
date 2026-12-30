@@ -39,13 +39,6 @@ struct CameraScreen: View {
 
             previewLayer
                 .ignoresSafeArea()
-                .onPreferenceChange(OrbFrameKey.self) { frame in
-                    guard frame != .zero else { return }
-                    let center = CGPoint(x: frame.midX, y: frame.midY)
-                    orbMotion.center = center
-                    orbMotion.radius = min(frame.width, frame.height) / 2
-                    orbCenter = center
-                }
 
             VStack(spacing: 12) {
                 topBar
@@ -65,6 +58,13 @@ struct CameraScreen: View {
             .padding(.bottom, 10)
         }
         .coordinateSpace(name: "camera")
+        .onPreferenceChange(OrbFrameKey.self) { frame in
+            guard frame != .zero else { return }
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            orbMotion.center = center
+            orbMotion.radius = min(frame.width, frame.height) / 2
+            orbCenter = center
+        }
         .onAppear {
             if CameraScreen.isUISnapshot {
                 location.prepareUISnapshot()
