@@ -105,7 +105,7 @@ fragment float4 snap_fragment(
 
     float facing = saturate(dot(normal, sunDir));
     color += u.lightColor.rgb * facing * 0.10 * u.sunIntensity * edge;
-    float spec = pow(saturate(dot(normal, sunDir)), 72.0) * (0.65 + 0.35 * u.sunIntensity);
+    float spec = pow(saturate(dot(normal, sunDir)), 48.0) * (0.85 + 0.35 * u.sunIntensity);
     color += u.lightColor.rgb * spec * edge;
 
     float rim = smoothstep(0.78, 0.94, radius) * (1.0 - smoothstep(0.97, 1.04, radius));
