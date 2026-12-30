@@ -22,16 +22,32 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.noneedtobesad7.suishisuidi
         INFOPLIST_FILE: Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "0.5.0"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "0.6.0"
+        CURRENT_PROJECT_VERSION: "17"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+  SuishisuidiUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Suishisuidi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.noneedtobesad7.suishisuidi.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Suishisuidi
 schemes:
   Suishisuidi:
     build:
       targets:
         Suishisuidi: all
+        SuishisuidiUITests: [test]
     run:
       config: Debug
+    test:
+      targets:
+        - SuishisuidiUITests
     archive:
       config: Release

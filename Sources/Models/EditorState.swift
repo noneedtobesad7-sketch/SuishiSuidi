@@ -26,6 +26,8 @@ final class EditorState: ObservableObject {
     @Published var saveError: String?
     @Published var toast: String?
     @Published var lastThumbnail: UIImage?
+    @Published var isPreparingCapture = false
+    private var captureGeneration = 0
 
     var hasManualOverrides: Bool {
         timeOverride != nil || locationOverride != nil || coordinateOverride != nil
@@ -42,8 +44,8 @@ final class EditorState: ObservableObject {
         capturedCoordinate: GeoCoordinate?,
         capturedCoordinatesAreApproximate: Bool = false
     ) {
-        capturedImage = ImageUtilities.normalized(image)
-        lastThumbnail = capturedImage
+        capturedImage = image
+        lastThumbnail = image
         self.capturedAt = capturedAt
         self.capturedLocation = capturedLocation
         self.capturedCoordinate = capturedCoordinate
@@ -56,6 +58,45 @@ final class EditorState: ObservableObject {
         isSaving = false
         saveError = nil
         mode = .review
+    }
+
+    func beginCapturePreparation() -> Int {
+        captureGeneration += 1
+        isPreparingCapture = true
+        return captureGeneration
+    }
+
+    func finishCapturePreparation(
+        generation: Int,
+        image: UIImage,
+        capturedAt: Date,
+        capturedLocation: String,
+        capturedCoordinate: GeoCoordinate?,
+        capturedCoordinatesAreApproximate: Bool,
+        awaitingFullImage: Bool = false
+    ) {
+        guard generation == captureGeneration else { return }
+        enterReview(
+            image: image,
+            capturedAt: capturedAt,
+            capturedLocation: capturedLocation,
+            capturedCoordinate: capturedCoordinate,
+            capturedCoordinatesAreApproximate: capturedCoordinatesAreApproximate
+        )
+        isPreparingCapture = awaitingFullImage
+    }
+
+    func replaceCapturedImage(_ image: UIImage, generation: Int) {
+        guard generation == captureGeneration, mode == .review else { return }
+        capturedImage = image
+        lastThumbnail = image
+        isPreparingCapture = false
+    }
+
+    func failCapturePreparation(generation: Int, message: String) {
+        guard generation == captureGeneration else { return }
+        isPreparingCapture = false
+        saveError = message
     }
 
     func addAnnotation(_ annotation: Annotation) {
@@ -177,6 +218,8 @@ final class EditorState: ObservableObject {
     }
 
     private func resetReview() {
+        captureGeneration += 1
+        isPreparingCapture = false
         mode = .camera
         capturedImage = nil
         annotations = []

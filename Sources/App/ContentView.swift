@@ -14,7 +14,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            GalleryWallBackground()
+            Color.black.ignoresSafeArea()
 
             switch editor.mode {
             case .camera:
@@ -44,23 +44,21 @@ struct ContentView: View {
             }
 
             if editor.isSaving {
-                Color.black.opacity(0.4).ignoresSafeArea()
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
                 ProgressView("保存中…")
-                    .padding()
-                    .background(
-                        .ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
+                    .padding(20)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
             }
 
             if let toast = editor.toast {
                 VStack {
                     Text(toast)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.78), in: Capsule())
+                        .glassEffect(.regular, in: .capsule)
                         .padding(.top, 18)
                     Spacer()
                 }
@@ -83,9 +81,13 @@ struct ContentView: View {
                 },
                 focus: focus
             )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingFormatSheet) {
             FormatEditorView(editor: editor)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .alert(
             "出错了",
@@ -116,44 +118,86 @@ struct ContentView: View {
     }
 
     private func capture() {
-        Task { @MainActor in
-            let captureDate = Date()
-            let capturedLocation = editor.displayedLocation(fallback: location.placeName)
-            let capturedCoordinate = editor.displayedCoordinate(
-                fallback: location.displayedCoordinate ?? location.coordinate
-            )
-            let capturedApproximate = editor.coordinateOverride == nil
-                && location.coordinatesAreApproximate
+        let captureDate = Date()
+        let capturedLocation = editor.displayedLocation(fallback: location.placeName)
+        let capturedCoordinate = editor.displayedCoordinate(
+            fallback: location.displayedCoordinate ?? location.coordinate
+        )
+        let capturedApproximate = editor.coordinateOverride == nil
+            && location.coordinatesAreApproximate
+        let generation = editor.beginCapturePreparation()
+        Task {
             do {
-                let image = try await camera.capturePhoto()
-                editor.enterReview(
-                    image: image,
-                    capturedAt: captureDate,
-                    capturedLocation: capturedLocation,
-                    capturedCoordinate: capturedCoordinate,
-                    capturedCoordinatesAreApproximate: capturedApproximate
-                )
+                let data = try await camera.capturePhotoData()
+                let preview = await Task.detached(priority: .userInitiated) {
+                    ImageUtilities.previewImage(from: data)
+                }.value
+                guard let preview else {
+                    await MainActor.run {
+                        editor.failCapturePreparation(generation: generation, message: "拍照失败：无法读取照片")
+                    }
+                    return
+                }
+                await MainActor.run {
+                    editor.finishCapturePreparation(
+                        generation: generation,
+                        image: preview,
+                        capturedAt: captureDate,
+                        capturedLocation: capturedLocation,
+                        capturedCoordinate: capturedCoordinate,
+                        capturedCoordinatesAreApproximate: capturedApproximate,
+                        awaitingFullImage: true
+                    )
+                }
+                let full = await Task.detached(priority: .userInitiated) {
+                    ImageUtilities.decodedImage(from: data)
+                }.value
+                await MainActor.run {
+                    if let full {
+                        editor.replaceCapturedImage(full, generation: generation)
+                    } else {
+                        editor.replaceCapturedImage(preview, generation: generation)
+                    }
+                }
             } catch {
-                editor.saveError = "拍照失败：\(error.localizedDescription)"
+                await MainActor.run {
+                    editor.failCapturePreparation(
+                        generation: generation,
+                        message: "拍照失败：\(error.localizedDescription)"
+                    )
+                }
             }
         }
     }
 
     private func importPhoto(_ image: UIImage) {
-        editor.enterReview(
-            image: image,
-            capturedAt: Date(),
-            capturedLocation: editor.displayedLocation(fallback: location.placeName),
-            capturedCoordinate: editor.displayedCoordinate(
-                fallback: location.displayedCoordinate ?? location.coordinate
-            ),
-            capturedCoordinatesAreApproximate: editor.coordinateOverride == nil
-                && location.coordinatesAreApproximate
+        let generation = editor.beginCapturePreparation()
+        let capturedAt = Date()
+        let capturedLocation = editor.displayedLocation(fallback: location.placeName)
+        let capturedCoordinate = editor.displayedCoordinate(
+            fallback: location.displayedCoordinate ?? location.coordinate
         )
+        let capturedApproximate = editor.coordinateOverride == nil
+            && location.coordinatesAreApproximate
+        Task {
+            let prepared = await Task.detached(priority: .userInitiated) {
+                ImageUtilities.normalized(image)
+            }.value
+            await MainActor.run {
+                editor.finishCapturePreparation(
+                    generation: generation,
+                    image: prepared,
+                    capturedAt: capturedAt,
+                    capturedLocation: capturedLocation,
+                    capturedCoordinate: capturedCoordinate,
+                    capturedCoordinatesAreApproximate: capturedApproximate
+                )
+            }
+        }
     }
 
     private func save() {
-        guard let image = editor.capturedImage, !editor.isSaving else { return }
+        guard let image = editor.capturedImage, !editor.isSaving, !editor.isPreparingCapture else { return }
         let timeText = WatermarkFormatter.timeString(
             editor.timeOverride ?? editor.capturedAt,
             format: editor.timeFormat
@@ -169,20 +213,26 @@ struct ContentView: View {
         let annotations = editor.annotations
 
         editor.isSaving = true
-        Task { @MainActor in
-            let rendered = ImageComposer.render(
-                image: image,
-                timeText: timeText,
-                locationText: locationText,
-                coordinateText: coordinateText,
-                annotations: annotations
-            )
+        Task {
+            let rendered = await Task.detached(priority: .userInitiated) {
+                ImageComposer.render(
+                    image: image,
+                    timeText: timeText,
+                    locationText: locationText,
+                    coordinateText: coordinateText,
+                    annotations: annotations
+                )
+            }.value
             do {
                 try await PhotoSaver.saveWithoutMetadata(rendered)
-                editor.finishAfterSave()
+                await MainActor.run {
+                    editor.finishAfterSave()
+                }
             } catch {
-                editor.isSaving = false
-                editor.saveError = error.localizedDescription
+                await MainActor.run {
+                    editor.isSaving = false
+                    editor.saveError = error.localizedDescription
+                }
             }
         }
     }

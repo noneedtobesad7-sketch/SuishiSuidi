@@ -1,6 +1,10 @@
 import Foundation
 import PencilKit
 import Combine
+#if IOS26_SDK
+import UIKit
+import Vision
+#endif
 
 final class HandwritingSession: ObservableObject {
     @Published var recognizedText: String = ""
@@ -8,16 +12,20 @@ final class HandwritingSession: ObservableObject {
     @Published var message: String?
     @Published var languageMode: HandwritingLanguageMode = .mixed
 
+    #if !IOS26_SDK
     private var chineseRecognizer: PKStrokeRecognizer
     private var englishRecognizer: PKStrokeRecognizer
     private var mixedRecognizer: PKStrokeRecognizer
+    #endif
     private var autoTask: Task<Void, Never>?
     private var token = 0
 
     init() {
+        #if !IOS26_SDK
         chineseRecognizer = Self.makeRecognizer(identifiers: ["zh-Hans", "zh", "zh-Hant"])
         englishRecognizer = Self.makeRecognizer(identifiers: ["en", "en-US"])
         mixedRecognizer = Self.makeRecognizer(identifiers: ["zh-Hans", "en", "zh-Hant", "zh"])
+        #endif
     }
 
     func drawingDidChange(_ drawing: PKDrawing) {
@@ -64,6 +72,9 @@ final class HandwritingSession: ObservableObject {
 
     @MainActor
     private func recognizeText(from drawing: PKDrawing) async -> String {
+        #if IOS26_SDK
+        return await recognizeWithVision(drawing)
+        #else
         switch languageMode {
         case .chinese:
             return await recognize(drawing, with: chineseRecognizer)
@@ -82,8 +93,47 @@ final class HandwritingSession: ObservableObject {
                 chinese: chineseText
             )
         }
+        #endif
     }
 
+    #if IOS26_SDK
+    @MainActor
+    private func recognizeWithVision(_ drawing: PKDrawing) async -> String {
+        let bounds = drawing.bounds.insetBy(dx: -16, dy: -16)
+        guard bounds.width > 1, bounds.height > 1 else { return "" }
+        let image = drawing.image(from: bounds, scale: 2)
+        guard let cgImage = image.cgImage else { return "" }
+
+        let languages: [String]
+        switch languageMode {
+        case .chinese:
+            languages = ["zh-Hans", "zh-Hant"]
+        case .english:
+            languages = ["en-US"]
+        case .mixed:
+            languages = ["zh-Hans", "en-US"]
+        }
+
+        return await withCheckedContinuation { continuation in
+            let request = VNRecognizeTextRequest { request, _ in
+                let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
+                let text = observations.compactMap { $0.topCandidates(1).first?.string }.joined()
+                continuation.resume(returning: text)
+            }
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = languages
+            request.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([request])
+            } catch {
+                continuation.resume(returning: "")
+            }
+        }
+    }
+    #endif
+
+    #if !IOS26_SDK
     @MainActor
     private func recognize(_ drawing: PKDrawing, with recognizer: PKStrokeRecognizer) async -> String {
         await recognizer.updateDrawing(drawing)
@@ -91,6 +141,7 @@ final class HandwritingSession: ObservableObject {
         let text = await recognizer.recognizedText(strokeIDs: strokeIDs)
         return (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
+    #endif
 
     private static func pickBest(mixed: String, english: String, chinese: String) -> String {
         let englishLooksLatin = looksLatin(english)
@@ -132,6 +183,7 @@ final class HandwritingSession: ObservableObject {
         }
     }
 
+    #if !IOS26_SDK
     private static func makeRecognizer(identifiers: [String]) -> PKStrokeRecognizer {
         let desired = identifiers.map { Locale.Language(identifier: $0) }
         let available = desired.filter { PKStrokeRecognizer.supportedLanguages.contains($0) }
@@ -139,4 +191,5 @@ final class HandwritingSession: ObservableObject {
             preferredLanguages: available.isEmpty ? nil : available
         )
     }
+    #endif
 }

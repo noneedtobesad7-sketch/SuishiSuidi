@@ -4,10 +4,9 @@ struct WatermarkOverlay: View {
     let timeText: String
     let locationText: String
     var coordinateText: String = ""
-    var showsPreciseLocationHint: Bool = false
+    var bottomInset: CGFloat = 0
     var onTapTime: (() -> Void)?
     var onTapLocation: (() -> Void)?
-    var onTapPreciseLocationHint: (() -> Void)?
 
     var body: some View {
         GeometryReader { geometry in
@@ -37,12 +36,6 @@ struct WatermarkOverlay: View {
                         )
                     }
 
-                    if showsPreciseLocationHint {
-                        preciseLocationHint(
-                            fontSize: geometry.size.width * LayoutMetrics.watermarkCoordinateFontRatio
-                        )
-                    }
-
                     if !coordinateText.isEmpty {
                         watermarkButton(
                             text: coordinateText,
@@ -56,6 +49,7 @@ struct WatermarkOverlay: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.7), radius: 1.5, x: 0, y: 1)
                 .padding(geometry.size.width * LayoutMetrics.watermarkPaddingRatio)
+                .padding(.bottom, bottomInset)
             }
         }
     }
@@ -80,32 +74,6 @@ struct WatermarkOverlay: View {
                 label
             }
             .buttonStyle(.plain)
-        } else {
-            label
-                .allowsHitTesting(false)
-        }
-    }
-
-    @ViewBuilder
-    private func preciseLocationHint(fontSize: CGFloat) -> some View {
-        let label = Text("精确位置未开启")
-            .font(.system(size: max(10, fontSize * 0.82), weight: .medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.black.opacity(0.42), in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(0.28), lineWidth: 0.6)
-            )
-            .contentShape(Capsule())
-
-        if let onTapPreciseLocationHint {
-            Button(action: onTapPreciseLocationHint) {
-                label
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("精确位置未开启")
-            .accessibilityHint("临时开启精确位置，或前往设置")
         } else {
             label
                 .allowsHitTesting(false)

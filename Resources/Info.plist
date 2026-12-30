@@ -26,6 +26,8 @@
 	<string>用于拍摄照片并添加水印。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于在水印中显示当前地点和经纬度，并在地图上选点。</string>
+	<key>NSMotionUsageDescription</key>
+	<string>用于根据手机朝向，让快门玻璃珠的高光和阴影对准真实太阳方向。</string>
 	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
 	<dict>
 		<key>PreciseWatermarkLocation</key>

@@ -49,6 +49,15 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         }
     }
 
+    func prepareUISnapshot() {
+        placeName = "北京市东城区"
+        coordinate = GeoCoordinate(latitude: 39.9042, longitude: 116.4074)
+        authorizationStatus = .authorizedWhenInUse
+        isReducedAccuracy = false
+        isPreciseLocation = true
+        horizontalAccuracy = 8
+    }
+
     var displayedCoordinate: GeoCoordinate? {
         guard let coordinate else { return nil }
         return isReducedAccuracy ? coordinate.roundedApproximate() : coordinate
