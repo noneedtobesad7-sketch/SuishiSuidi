@@ -78,14 +78,14 @@ final class SunLightingController: ObservableObject {
         }
         running = true
         refreshSolar(location: location)
-        solarTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        solarTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshSolar(location: location)
             }
         }
 
         guard motion.isDeviceMotionAvailable else { return }
-        motion.deviceMotionUpdateInterval = 1.0 / 18.0
+        motion.deviceMotionUpdateInterval = 1.0 / 20.0
         motion.startDeviceMotionUpdates(using: .xMagneticNorthZVertical, to: .main) { [weak self] motion, _ in
             guard let self, let motion else { return }
             self.publish(Self.makeState(solar: self.solar, motion: motion))
@@ -130,7 +130,7 @@ final class SunLightingController: ObservableObject {
             || abs(previous.elevation - next.elevation) > 0.4
             || previous.isMoon != next.isMoon
             || abs(previous.red - next.red) > 0.02
-        if angle < 1, !lightingChanged {
+        if angle < 0.35, !lightingChanged {
             return
         }
         state = next

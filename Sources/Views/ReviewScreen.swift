@@ -22,8 +22,9 @@ struct ReviewScreen: View {
             reviewBackdrop
 
             if let image = editor.capturedImage {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     topBar
+                        .layoutPriority(1)
                     if editor.isPreparingCapture {
                         Text("正在载入原图…")
                             .font(.footnote)
@@ -31,10 +32,12 @@ struct ReviewScreen: View {
                     }
                     imageArea(image)
                     glassToolbar
+                        .layoutPriority(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
                 .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 ContentUnavailableView("没有照片", systemImage: "photo")
             }
@@ -78,16 +81,17 @@ struct ReviewScreen: View {
     }
 
     private var topBar: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 Button(action: onCancel) {
                     Label("重拍", systemImage: "chevron.left")
                         .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
                 }
                 .buttonStyle(.glass)
                 .accessibilityLabel("返回重拍")
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 Button("格式", action: onEditFormat)
                     .buttonStyle(.glass)
@@ -100,6 +104,7 @@ struct ReviewScreen: View {
                     .disabled(editor.isSaving || editor.isPreparingCapture)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func imageArea(_ image: UIImage) -> some View {
@@ -166,30 +171,30 @@ struct ReviewScreen: View {
                 onTapLocation: onEditLocation
             )
         }
-        .aspectRatio(image.size.width / image.size.height, contentMode: .fit)
+        .aspectRatio(image.size.width / max(image.size.height, 1), contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
     }
 
     @ViewBuilder
     private var reviewBackdrop: some View {
-        if let image = editor.capturedImage {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .blur(radius: 42, opaque: true)
-                .overlay {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                }
-                .ignoresSafeArea()
-        } else {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
+        GeometryReader { geometry in
+            if let image = editor.capturedImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .blur(radius: 26)
+                    .overlay {
+                        Color.black.opacity(0.16)
+                    }
+            } else {
+                Color.black.opacity(0.2)
+            }
         }
+        .ignoresSafeArea()
     }
 
     private var glassToolbar: some View {
@@ -231,8 +236,11 @@ struct ReviewScreen: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 28))
     }
 
@@ -253,7 +261,7 @@ struct ReviewScreen: View {
     }
 
     private var colorRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             ForEach(AnnotationColor.palette, id: \.self) { color in
                 Button {
                     editor.recolorSelected(to: color)
@@ -261,12 +269,12 @@ struct ReviewScreen: View {
                 } label: {
                     Circle()
                         .fill(color.color)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
                         .overlay {
                             Circle()
                                 .strokeBorder(
-                                    editor.annotationColor == color ? Color.white : Color.white.opacity(0.28),
-                                    lineWidth: editor.annotationColor == color ? 2.4 : 1
+                                    editor.annotationColor == color ? Color.primary : Color.primary.opacity(0.28),
+                                    lineWidth: editor.annotationColor == color ? 2.2 : 1
                                 )
                         }
                 }
@@ -276,17 +284,19 @@ struct ReviewScreen: View {
 
             ColorPicker("自定义颜色", selection: $customColor, supportsOpacity: false)
                 .labelsHidden()
+                .frame(width: 28, height: 28)
                 .onChange(of: customColor) { _, newValue in
                     editor.recolorSelected(to: AnnotationColor(newValue))
                 }
 
             Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var actionRow: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 glassIconButton("arrow.uturn.backward", enabled: !editor.undoStack.isEmpty, label: "撤销") {
                     editor.undo()
                 }
@@ -299,12 +309,13 @@ struct ReviewScreen: View {
                 glassIconButton("questionmark", enabled: true, label: "支持的符号") {
                     showShapeHelp = true
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Button("保存", action: onSave)
                     .buttonStyle(.glassProminent)
                     .disabled(editor.isSaving || editor.isPreparingCapture)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var textSizeBar: some View {
@@ -364,7 +375,7 @@ struct ReviewScreen: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.body.weight(.semibold))
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)

@@ -10,11 +10,11 @@ on:
       prerelease_tag:
         description: Pre-release tag
         type: string
-        default: v0.6.0-beta.4
+        default: v0.6.0-beta.5
       prerelease_name:
         description: Pre-release title
         type: string
-        default: 随时随地 v0.6.0 beta 4
+        default: 随时随地 v0.6.0 beta 5
   push:
     branches:
       - main
