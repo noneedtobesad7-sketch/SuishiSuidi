@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import simd
 
 struct GlassBeadShutter: View {
     @ObservedObject var location: LocationService
@@ -15,11 +16,16 @@ struct GlassBeadShutter: View {
     private let beadSize: CGFloat = 106
 
     var body: some View {
-        let light = lighting.state
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spin.isCoasting)) { timeline in
-            bead(light, angle: spin.displayedAngle(at: timeline.date))
-                .scaleEffect(pressed ? 0.94 : 1)
-                .animation(.spring(response: 0.28, dampingFraction: 0.55), value: pressed)
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !spin.isCoasting)) { timeline in
+            GlassBeadSceneView(
+                orientation: spin.displayedOrientation(at: timeline.date),
+                light: lighting.state,
+                interacting: pressed || spin.isCoasting
+            )
+            .frame(width: beadSize, height: beadSize)
+            .clipShape(Circle())
+            .scaleEffect(pressed ? 0.94 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.55), value: pressed)
         }
         .frame(width: beadSize, height: beadSize)
         .contentShape(Circle())
@@ -61,7 +67,7 @@ struct GlassBeadShutter: View {
                 let distance = hypot(value.translation.width, value.translation.height)
                 if distance > 8 {
                     dragMoved = true
-                    spin.drag(to: value.location, center: CGPoint(x: beadSize / 2, y: beadSize / 2))
+                    spin.drag(to: value.location, in: CGSize(width: beadSize, height: beadSize))
                 }
             }
             .onEnded { value in
@@ -78,215 +84,97 @@ struct GlassBeadShutter: View {
                 action()
             }
     }
-
-    private func bead(_ light: SunLightState, angle: Double) -> some View {
-        let lightAngle = Double(atan2(light.lightY, light.lightX)) * 180 / .pi
-        let travel = beadSize * 0.30
-
-        return ZStack {
-            Circle()
-                .fill(Color.white.opacity(0.02))
-                .glassEffect(.clear, in: .circle)
-
-            // Interior detail rotates with the finger. Lighting stays fixed to the sun.
-            beadInterior
-                .rotationEffect(.radians(angle))
-                .clipShape(Circle())
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color.white.opacity(0.10 * light.intensity),
-                            Color.clear,
-                            Color.black.opacity(0.10),
-                            Color.black.opacity(0.30)
-                        ],
-                        center: UnitPoint(
-                            x: 0.5 + light.lightX * 0.28,
-                            y: 0.5 + light.lightY * 0.28
-                        ),
-                        startRadius: 4,
-                        endRadius: beadSize * 0.62
-                    )
-                )
-
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.16 * light.intensity),
-                            Color.clear,
-                            Color.black.opacity(0.22)
-                        ],
-                        startPoint: UnitPoint(
-                            x: 0.5 + light.lightX * 0.5,
-                            y: 0.5 + light.lightY * 0.5
-                        ),
-                        endPoint: UnitPoint(
-                            x: 0.5 - light.lightX * 0.5,
-                            y: 0.5 - light.lightY * 0.5
-                        )
-                    )
-                )
-                .blendMode(.overlay)
-
-            Circle()
-                .strokeBorder(
-                    AngularGradient(
-                        colors: [
-                            Color.white.opacity(0.95),
-                            Color.white.opacity(0.35),
-                            Color.black.opacity(0.55),
-                            Color.white.opacity(0.22),
-                            Color.white.opacity(0.95)
-                        ],
-                        center: .center,
-                        angle: .degrees(lightAngle)
-                    ),
-                    lineWidth: 2.2
-                )
-
-            Circle()
-                .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.8)
-                .padding(2.2)
-
-            Ellipse()
-                .fill(Color.white.opacity(0.28 * light.intensity))
-                .frame(width: 28, height: 12)
-                .blur(radius: 3.4)
-                .offset(x: -light.lightX * travel, y: -light.lightY * travel)
-                .blendMode(.plusLighter)
-
-            Ellipse()
-                .fill(Color.white.opacity(0.98))
-                .frame(width: 16, height: 9)
-                .shadow(color: .white.opacity(0.85), radius: 1.4)
-                .offset(x: light.lightX * travel, y: light.lightY * travel)
-
-            Ellipse()
-                .fill(Color.white.opacity(0.55))
-                .frame(width: 7, height: 4)
-                .offset(
-                    x: light.lightX * travel - 3,
-                    y: light.lightY * travel - 2
-                )
-        }
-        .frame(width: beadSize, height: beadSize)
-        .clipShape(Circle())
-    }
-
-    private var beadInterior: some View {
-        ZStack {
-            Circle()
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
-                .padding(16)
-            Circle()
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                .padding(30)
-
-            Capsule()
-                .fill(Color.white.opacity(0.10))
-                .frame(width: 62, height: 1.2)
-                .offset(y: -8)
-            Capsule()
-                .fill(Color.black.opacity(0.10))
-                .frame(width: 48, height: 1)
-                .offset(y: 14)
-
-            ForEach(0..<7, id: \.self) { index in
-                Circle()
-                    .fill(Color.white.opacity(index.isMultiple(of: 2) ? 0.22 : 0.12))
-                    .frame(width: index.isMultiple(of: 3) ? 3.2 : 2.2, height: index.isMultiple(of: 3) ? 3.2 : 2.2)
-                    .offset(
-                        x: CGFloat(cos(Double(index) * 0.9)) * 22,
-                        y: CGFloat(sin(Double(index) * 1.3)) * 18
-                    )
-            }
-        }
-        .frame(width: beadSize, height: beadSize)
-    }
 }
 
 @MainActor
 final class BeadSpinController: ObservableObject {
     @Published private(set) var isCoasting = false
-    @Published private(set) var liveAngle: Double = 0
+    @Published private(set) var liveOrientation = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
 
-    private var angle: Double = 0
-    private var velocity: Double = 0
-    private var lastDragAngle: Double?
-    private var lastDragTime: Date?
+    private var orientation = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+    private var lastVector: SIMD3<Float>?
+    private var lastTime: Date?
+    private var angularAxis = SIMD3<Float>(0, 1, 0)
+    private var angularSpeed: Float = 0
     private var coastStart: Date?
-    private var coastAngle: Double = 0
-    private var coastVelocity: Double = 0
-    private var lastHapticStep = 0
+    private var coastOrientation = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+    private var coastAxis = SIMD3<Float>(0, 1, 0)
+    private var coastSpeed: Float = 0
 
-    func displayedAngle(at date: Date) -> Double {
-        guard isCoasting, let coastStart else { return liveAngle }
-        let elapsed = date.timeIntervalSince(coastStart)
-        let decay = 2.4
-        // Integral of v0 * e^(-decay * t)
-        return coastAngle + coastVelocity / decay * (1 - exp(-decay * elapsed))
+    func displayedOrientation(at date: Date) -> simd_quatf {
+        guard isCoasting, let coastStart else { return liveOrientation }
+        let elapsed = Float(date.timeIntervalSince(coastStart))
+        let decay: Float = 2.2
+        let angle = coastSpeed / decay * (1 - exp(-decay * elapsed))
+        let delta = simd_quatf(angle: angle, axis: coastAxis)
+        return simd_mul(delta, coastOrientation)
     }
 
-    func drag(to point: CGPoint, center: CGPoint) {
+    func drag(to point: CGPoint, in size: CGSize) {
         isCoasting = false
         coastStart = nil
-        let current = atan2(point.y - center.y, point.x - center.x)
+        let current = Self.project(point, in: size)
         let now = Date()
-        if let lastDragAngle, let lastDragTime {
-            var delta = current - lastDragAngle
-            if delta > .pi { delta -= 2 * .pi }
-            if delta < -.pi { delta += 2 * .pi }
-            angle += delta
-            liveAngle = angle
-            let dt = max(now.timeIntervalSince(lastDragTime), 1.0 / 120.0)
-            velocity = delta / dt
-            tickIfNeeded()
+        if let lastVector, let lastTime {
+            let axisRaw = simd_cross(lastVector, current)
+            let axisLength = simd_length(axisRaw)
+            if axisLength > 0.0001 {
+                let axis = axisRaw / axisLength
+                let dot = max(-1, min(1, simd_dot(lastVector, current)))
+                let angle = acos(dot)
+                let delta = simd_quatf(angle: angle, axis: axis)
+                orientation = simd_mul(delta, orientation)
+                liveOrientation = orientation
+                let dt = Float(max(now.timeIntervalSince(lastTime), 1.0 / 120.0))
+                angularAxis = axis
+                angularSpeed = angle / dt
+            }
         }
-        lastDragAngle = current
-        lastDragTime = now
+        lastVector = current
+        lastTime = now
     }
 
     func endDrag() {
-        lastDragAngle = nil
-        lastDragTime = nil
-        let clamped = max(-18, min(18, velocity))
-        guard abs(clamped) > 0.35 else {
-            velocity = 0
+        lastVector = nil
+        lastTime = nil
+        let speed = max(-14, min(14, angularSpeed))
+        guard abs(speed) > 0.4 else {
+            angularSpeed = 0
             isCoasting = false
             return
         }
-        coastAngle = angle
-        coastVelocity = clamped
+        coastOrientation = orientation
+        coastAxis = angularAxis
+        coastSpeed = speed
         coastStart = Date()
         isCoasting = true
-        velocity = 0
+        angularSpeed = 0
 
-        let duration = min(1.6, abs(clamped) / 2.4)
+        let duration = min(1.8, Double(abs(speed) / 2.2))
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
-            guard self.isCoasting, let coastStart = self.coastStart else { return }
-            self.angle = self.displayedAngle(at: Date())
-            self.liveAngle = self.angle
+            guard self.isCoasting else { return }
+            self.orientation = self.displayedOrientation(at: Date())
+            self.liveOrientation = self.orientation
             self.isCoasting = false
             self.coastStart = nil
-            _ = coastStart
         }
     }
 
     func stop() {
         isCoasting = false
         coastStart = nil
-        velocity = 0
-        lastDragAngle = nil
+        angularSpeed = 0
+        lastVector = nil
     }
 
-    private func tickIfNeeded() {
-        let step = Int((angle / (.pi / 7)).rounded(.towardZero))
-        guard step != lastHapticStep else { return }
-        lastHapticStep = step
-        UISelectionFeedbackGenerator().selectionChanged()
+    private static func project(_ point: CGPoint, in size: CGSize) -> SIMD3<Float> {
+        let x = Float((point.x / max(size.width, 1)) * 2 - 1)
+        let y = Float(1 - (point.y / max(size.height, 1)) * 2)
+        let radius2 = x * x + y * y
+        if radius2 < 1 {
+            return simd_normalize(SIMD3(x, y, sqrt(1 - radius2)))
+        }
+        return simd_normalize(SIMD3(x, y, 0))
     }
 }
