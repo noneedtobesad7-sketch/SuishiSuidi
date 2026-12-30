@@ -278,7 +278,6 @@ struct CameraScreen: View {
 
                 GlassBeadShutter(
                     location: location,
-                    camera: camera,
                     enabled: camera.isReady && !camera.isCapturing,
                     action: onCapture
                 )

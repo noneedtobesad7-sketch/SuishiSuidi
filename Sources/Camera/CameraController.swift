@@ -1,7 +1,5 @@
 import Foundation
 import AVFoundation
-import CoreImage
-import CoreVideo
 import UIKit
 import Combine
 
@@ -51,18 +49,12 @@ final class CameraController: NSObject, ObservableObject {
     @Published var exposureBias: Float = 0
     @Published var minExposureBias: Float = -2
     @Published var maxExposureBias: Float = 2
-    @Published var lensballPixelBuffer: CVPixelBuffer?
-    @Published var lensballFrameCount = 0
     @Published var isFocusLocked = false
 
     let session = AVCaptureSession()
 
     private let photoOutput = AVCapturePhotoOutput()
-    private let videoOutput = AVCaptureVideoDataOutput()
-    private let videoQueue = DispatchQueue(label: "suishisuidi.camera.video")
     private let sessionQueue = DispatchQueue(label: "suishisuidi.camera.session")
-    private let lensballContext = CIContext(options: [.cacheIntermediates: false])
-    private var lastLensballFrameAt = Date.distantPast
     private var videoInput: AVCaptureDeviceInput?
     private var currentPosition: AVCaptureDevice.Position = .back
     private var isConfigured = false
@@ -153,7 +145,6 @@ final class CameraController: NSObject, ObservableObject {
                    connection.isVideoRotationAngleSupported(90) {
                     connection.videoRotationAngle = 90
                 }
-                self.configureVideoConnection()
                 self.resetDeviceControls(newDevice)
                 self.session.commitConfiguration()
                 self.configurePhotoConnection()
@@ -338,14 +329,6 @@ final class CameraController: NSObject, ObservableObject {
         }
         session.addOutput(photoOutput)
         photoOutput.maxPhotoQualityPrioritization = .balanced
-        videoOutput.alwaysDiscardsLateVideoFrames = true
-        videoOutput.videoSettings = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-        ]
-        videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
-        if session.canAddOutput(videoOutput) {
-            session.addOutput(videoOutput)
-        }
         if photoOutput.isResponsiveCaptureSupported {
             photoOutput.isResponsiveCaptureEnabled = true
         }
@@ -370,24 +353,12 @@ final class CameraController: NSObject, ObservableObject {
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
-        configureVideoConnection()
-
         resetDeviceControls(input.device)
 
         session.commitConfiguration()
         isConfigured = true
         configurePhotoConnection()
         publishDeviceState(input.device, position: currentPosition, resetFlash: true)
-    }
-
-    private func configureVideoConnection() {
-        guard let connection = videoOutput.connection(with: .video) else { return }
-        if connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90
-        }
-        if connection.isVideoMirroringSupported {
-            connection.isVideoMirrored = currentPosition == .front
-        }
     }
 
     private func makeInput(for position: AVCaptureDevice.Position) -> AVCaptureDeviceInput? {
@@ -538,61 +509,6 @@ final class CameraController: NSObject, ObservableObject {
                 self.zoomFactor = display
             }
         }
-    }
-}
-
-extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
-    func captureOutput(
-        _ output: AVCaptureOutput,
-        didOutput sampleBuffer: CMSampleBuffer,
-        from connection: AVCaptureConnection
-    ) {
-        let now = Date()
-        guard now.timeIntervalSince(lastLensballFrameAt) >= 1.0 / 12.0 else { return }
-        lastLensballFrameAt = now
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        guard let owned = makeLensballBuffer(from: pixelBuffer) else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.lensballPixelBuffer = owned
-            self.lensballFrameCount += 1
-            if self.lensballFrameCount == 1 {
-                NSLog(
-                    "Lensball camera frame ready %dx%d",
-                    CVPixelBufferGetWidth(owned),
-                    CVPixelBufferGetHeight(owned)
-                )
-            }
-        }
-    }
-
-    private func makeLensballBuffer(from pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
-        let image = CIImage(cvPixelBuffer: pixelBuffer)
-        let longest = max(image.extent.width, image.extent.height)
-        let scale = longest > 0 ? min(1, 192 / longest) : 1
-        let scaled = image
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let normalized = scaled.transformed(
-            by: CGAffineTransform(translationX: -scaled.extent.origin.x, y: -scaled.extent.origin.y)
-        )
-        let width = max(Int(normalized.extent.width.rounded()), 1)
-        let height = max(Int(normalized.extent.height.rounded()), 1)
-        var output: CVPixelBuffer?
-        let attributes: [String: Any] = [
-            kCVPixelBufferMetalCompatibilityKey as String: true,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
-        ]
-        let status = CVPixelBufferCreate(
-            kCFAllocatorDefault,
-            width,
-            height,
-            kCVPixelFormatType_32BGRA,
-            attributes as CFDictionary,
-            &output
-        )
-        guard status == kCVReturnSuccess, let output else { return nil }
-        lensballContext.render(normalized, to: output)
-        return output
     }
 }
 

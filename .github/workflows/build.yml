@@ -59,11 +59,11 @@ jobs:
           xcodebuild -showsdks | grep -E 'iphoneos|iOS'
           swift --version
 
-      - name: Compile lensball Metal shader
+      - name: Compile liquid glass orb Metal shader
         run: |
           set -euo pipefail
-          xcrun -sdk iphoneos metal -c Sources/Shaders/Lensball.metal -o /tmp/Lensball.air
-          ls -l /tmp/Lensball.air
+          xcrun -sdk iphoneos metal -c Sources/Shaders/LiquidGlassOrb.metal -o /tmp/LiquidGlassOrb.air
+          ls -l /tmp/LiquidGlassOrb.air
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -95,17 +95,17 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
-      - name: Render lensball snapshot
+      - name: Render liquid glass orb snapshots
         run: |
           set -euo pipefail
-          swift scripts/render-lensball.swift Sources/Shaders/Lensball.metal lensball-snapshot.png
-          ls -l lensball-snapshot.png
+          swift scripts/render-liquid-orb.swift Sources/Shaders/LiquidGlassOrb.metal orb-snapshots
+          ls -l orb-snapshots
 
-      - name: Upload lensball snapshot
+      - name: Upload liquid glass orb snapshots
         uses: actions/upload-artifact@v4
         with:
-          name: lensball-snapshot
-          path: lensball-snapshot.png
+          name: liquid-glass-orb-snapshots
+          path: orb-snapshots/*.png
 
       - name: Resolve package identity
         run: |
